@@ -1,0 +1,4 @@
+easy-dataset-gui/
+.venv/
+*.pyc
+__pycache__/
