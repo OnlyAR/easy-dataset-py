@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-
 PROJECT_MARKER = ".easydataset"
 DATABASE_NAME = "easydataset.db"
 CONFIG_NAME = "project.json"
@@ -109,103 +108,330 @@ def _timestamp() -> str:
 def _ensure_schema(connection: sqlite3.Connection) -> None:
     connection.execute(
         """
-        CREATE TABLE IF NOT EXISTS projects (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            root_path TEXT NOT NULL UNIQUE,
-            created_at TEXT NOT NULL
+        CREATE TABLE IF NOT EXISTS projects
+        (
+            id
+            INTEGER
+            PRIMARY
+            KEY
+            AUTOINCREMENT,
+            name
+            TEXT
+            NOT
+            NULL,
+            root_path
+            TEXT
+            NOT
+            NULL
+            UNIQUE,
+            created_at
+            TEXT
+            NOT
+            NULL
         )
         """
     )
     connection.execute(
         """
-        CREATE TABLE IF NOT EXISTS upload_files (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            original_name TEXT NOT NULL,
-            stored_name TEXT NOT NULL UNIQUE,
-            stored_path TEXT NOT NULL UNIQUE,
-            format TEXT NOT NULL,
-            imported_at TEXT NOT NULL
+        CREATE TABLE IF NOT EXISTS upload_files
+        (
+            id
+            INTEGER
+            PRIMARY
+            KEY
+            AUTOINCREMENT,
+            original_name
+            TEXT
+            NOT
+            NULL,
+            stored_name
+            TEXT
+            NOT
+            NULL
+            UNIQUE,
+            stored_path
+            TEXT
+            NOT
+            NULL
+            UNIQUE,
+            format
+            TEXT
+            NOT
+            NULL,
+            imported_at
+            TEXT
+            NOT
+            NULL
         )
         """
     )
     connection.execute(
         """
-        CREATE TABLE IF NOT EXISTS chunks (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            file_id INTEGER NOT NULL,
-            chunk_index INTEGER NOT NULL,
-            strategy TEXT NOT NULL,
-            content TEXT NOT NULL,
-            FOREIGN KEY (file_id) REFERENCES upload_files(id) ON DELETE CASCADE
+        CREATE TABLE IF NOT EXISTS chunks
+        (
+            id
+            INTEGER
+            PRIMARY
+            KEY
+            AUTOINCREMENT,
+            file_id
+            INTEGER
+            NOT
+            NULL,
+            chunk_index
+            INTEGER
+            NOT
+            NULL,
+            strategy
+            TEXT
+            NOT
+            NULL,
+            content
+            TEXT
+            NOT
+            NULL,
+            FOREIGN
+            KEY
+        (
+            file_id
+        ) REFERENCES upload_files
+        (
+            id
+        ) ON DELETE CASCADE
+            )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS model_config
+        (
+            provider_id
+            TEXT
+            PRIMARY
+            KEY,
+            endpoint
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            '',
+            api_key
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            '',
+            model_id
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            ''
         )
         """
     )
     connection.execute(
         """
-        CREATE TABLE IF NOT EXISTS model_config (
-            provider_id TEXT PRIMARY KEY,
-            endpoint TEXT NOT NULL DEFAULT '',
-            api_key TEXT NOT NULL DEFAULT '',
-            model_id TEXT NOT NULL DEFAULT ''
-        )
+        CREATE TABLE IF NOT EXISTS questions
+        (
+            id
+            INTEGER
+            PRIMARY
+            KEY
+            AUTOINCREMENT,
+            chunk_id
+            INTEGER
+            NOT
+            NULL,
+            question_index
+            INTEGER
+            NOT
+            NULL,
+            content
+            TEXT
+            NOT
+            NULL,
+            created_at
+            TEXT
+            NOT
+            NULL,
+            FOREIGN
+            KEY
+        (
+            chunk_id
+        ) REFERENCES chunks
+        (
+            id
+        ) ON DELETE CASCADE
+            )
         """
     )
     connection.execute(
         """
-        CREATE TABLE IF NOT EXISTS questions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            chunk_id INTEGER NOT NULL,
-            question_index INTEGER NOT NULL,
-            content TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            FOREIGN KEY (chunk_id) REFERENCES chunks(id) ON DELETE CASCADE
-        )
+        CREATE TABLE IF NOT EXISTS datasets
+        (
+            id
+            INTEGER
+            PRIMARY
+            KEY
+            AUTOINCREMENT,
+            question_id
+            INTEGER
+            NOT
+            NULL
+            UNIQUE,
+            answer
+            TEXT
+            NOT
+            NULL,
+            created_at
+            TEXT
+            NOT
+            NULL,
+            FOREIGN
+            KEY
+        (
+            question_id
+        ) REFERENCES questions
+        (
+            id
+        ) ON DELETE CASCADE
+            )
         """
     )
     connection.execute(
         """
-        CREATE TABLE IF NOT EXISTS datasets (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            question_id INTEGER NOT NULL UNIQUE,
-            answer TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE CASCADE
-        )
+        CREATE TABLE IF NOT EXISTS eval_datasets
+        (
+            id
+            INTEGER
+            PRIMARY
+            KEY
+            AUTOINCREMENT,
+            chunk_id
+            INTEGER
+            NOT
+            NULL,
+            question_index
+            INTEGER
+            NOT
+            NULL,
+            question_type
+            TEXT
+            NOT
+            NULL,
+            question
+            TEXT
+            NOT
+            NULL,
+            options
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            '',
+            correct_answer
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            '',
+            tags
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            '',
+            note
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            '',
+            created_at
+            TEXT
+            NOT
+            NULL,
+            FOREIGN
+            KEY
+        (
+            chunk_id
+        ) REFERENCES chunks
+        (
+            id
+        ) ON DELETE CASCADE
+            )
         """
     )
     connection.execute(
         """
-        CREATE TABLE IF NOT EXISTS eval_datasets (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            chunk_id INTEGER NOT NULL,
-            question_index INTEGER NOT NULL,
-            question_type TEXT NOT NULL,
-            question TEXT NOT NULL,
-            options TEXT NOT NULL DEFAULT '',
-            correct_answer TEXT NOT NULL DEFAULT '',
-            tags TEXT NOT NULL DEFAULT '',
-            note TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL,
-            FOREIGN KEY (chunk_id) REFERENCES chunks(id) ON DELETE CASCADE
-        )
-        """
-    )
-    connection.execute(
-        """
-        CREATE TABLE IF NOT EXISTS tasks (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            task_type TEXT NOT NULL,
-            status TEXT NOT NULL,
-            payload TEXT NOT NULL DEFAULT '',
-            result TEXT NOT NULL DEFAULT '',
-            error TEXT NOT NULL DEFAULT '',
-            progress_current INTEGER NOT NULL DEFAULT 0,
-            progress_total INTEGER NOT NULL DEFAULT 0,
-            progress_message TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL,
-            started_at TEXT NOT NULL DEFAULT '',
-            finished_at TEXT NOT NULL DEFAULT ''
+        CREATE TABLE IF NOT EXISTS tasks
+        (
+            id
+            INTEGER
+            PRIMARY
+            KEY
+            AUTOINCREMENT,
+            task_type
+            TEXT
+            NOT
+            NULL,
+            status
+            TEXT
+            NOT
+            NULL,
+            payload
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            '',
+            result
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            '',
+            error
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            '',
+            progress_current
+            INTEGER
+            NOT
+            NULL
+            DEFAULT
+            0,
+            progress_total
+            INTEGER
+            NOT
+            NULL
+            DEFAULT
+            0,
+            progress_message
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            '',
+            created_at
+            TEXT
+            NOT
+            NULL,
+            started_at
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            '',
+            finished_at
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            ''
         )
         """
     )
@@ -228,8 +454,8 @@ def init_project(project_dir: Path) -> ProjectInfo:
         connection.execute(
             """
             INSERT INTO projects (name, root_path, created_at)
-            VALUES (?, ?, ?)
-            ON CONFLICT(root_path) DO UPDATE SET
+            VALUES (?, ?, ?) ON CONFLICT(root_path) DO
+            UPDATE SET
                 name = excluded.name
             """,
             (resolved_dir.name, str(resolved_dir), created_at),
@@ -312,13 +538,11 @@ def import_file_into_project(project: ProjectInfo, source: Path) -> ImportedFile
         _ensure_schema(connection)
         cursor = connection.execute(
             """
-            INSERT INTO upload_files (
-                original_name,
-                stored_name,
-                stored_path,
-                format,
-                imported_at
-            )
+            INSERT INTO upload_files (original_name,
+                                      stored_name,
+                                      stored_path,
+                                      format,
+                                      imported_at)
             VALUES (?, ?, ?, ?, ?)
             """,
             (
@@ -546,11 +770,11 @@ def delete_chunks(project: ProjectInfo, chunk_ids: list[int]) -> int:
 
 
 def set_model_config(
-    project: ProjectInfo,
-    provider_id: str,
-    endpoint: str | None = None,
-    api_key: str | None = None,
-    model_id: str | None = None,
+        project: ProjectInfo,
+        provider_id: str,
+        endpoint: str | None = None,
+        api_key: str | None = None,
+        model_id: str | None = None,
 ) -> ModelConfigRecord:
     existing = get_model_config(project, provider_id=provider_id)
     next_endpoint = endpoint if endpoint is not None else (existing.endpoint if existing else "")
@@ -562,8 +786,8 @@ def set_model_config(
         connection.execute(
             """
             INSERT INTO model_config (provider_id, endpoint, api_key, model_id)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(provider_id) DO UPDATE SET
+            VALUES (?, ?, ?, ?) ON CONFLICT(provider_id) DO
+            UPDATE SET
                 endpoint = excluded.endpoint,
                 api_key = excluded.api_key,
                 model_id = excluded.model_id
@@ -714,8 +938,8 @@ def replace_answer_for_question(project: ProjectInfo, question_id: int, answer: 
         connection.execute(
             """
             INSERT INTO datasets (question_id, answer, created_at)
-            VALUES (?, ?, ?)
-            ON CONFLICT(question_id) DO UPDATE SET
+            VALUES (?, ?, ?) ON CONFLICT(question_id) DO
+            UPDATE SET
                 answer = excluded.answer,
                 created_at = excluded.created_at
             """,
@@ -756,7 +980,8 @@ def list_datasets(project: ProjectInfo) -> list[DatasetRecord]:
     ]
 
 
-def replace_eval_datasets_for_chunk(project: ProjectInfo, chunk_id: int, eval_questions: list[dict[str, object]]) -> int:
+def replace_eval_datasets_for_chunk(project: ProjectInfo, chunk_id: int,
+                                    eval_questions: list[dict[str, object]]) -> int:
     created_at = _timestamp()
     with sqlite3.connect(project.database_path) as connection:
         _ensure_schema(connection)
@@ -785,17 +1010,15 @@ def replace_eval_datasets_for_chunk(project: ProjectInfo, chunk_id: int, eval_qu
             )
         connection.executemany(
             """
-            INSERT INTO eval_datasets (
-                chunk_id,
-                question_index,
-                question_type,
-                question,
-                options,
-                correct_answer,
-                tags,
-                note,
-                created_at
-            )
+            INSERT INTO eval_datasets (chunk_id,
+                                       question_index,
+                                       question_type,
+                                       question,
+                                       options,
+                                       correct_answer,
+                                       tags,
+                                       note,
+                                       created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             rows,
@@ -837,17 +1060,15 @@ def append_eval_datasets_for_chunk(project: ProjectInfo, chunk_id: int, eval_que
             )
         connection.executemany(
             """
-            INSERT INTO eval_datasets (
-                chunk_id,
-                question_index,
-                question_type,
-                question,
-                options,
-                correct_answer,
-                tags,
-                note,
-                created_at
-            )
+            INSERT INTO eval_datasets (chunk_id,
+                                       question_index,
+                                       question_type,
+                                       question,
+                                       options,
+                                       correct_answer,
+                                       tags,
+                                       note,
+                                       created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             rows,
@@ -861,7 +1082,16 @@ def list_eval_datasets(project: ProjectInfo) -> list[EvalDatasetRecord]:
         _ensure_schema(connection)
         rows = connection.execute(
             """
-            SELECT id, chunk_id, question_index, question_type, question, options, correct_answer, tags, note, created_at
+            SELECT id,
+                   chunk_id,
+                   question_index,
+                   question_type,
+                   question,
+                   options,
+                   correct_answer,
+                   tags,
+                   note,
+                   created_at
             FROM eval_datasets
             ORDER BY chunk_id ASC, question_index ASC
             """
@@ -912,7 +1142,8 @@ def create_task(project: ProjectInfo, task_type: str, payload: dict[str, object]
         _ensure_schema(connection)
         cursor = connection.execute(
             """
-            INSERT INTO tasks (task_type, status, payload, created_at, progress_current, progress_total, progress_message)
+            INSERT INTO tasks (task_type, status, payload, created_at, progress_current, progress_total,
+                               progress_message)
             VALUES (?, ?, ?, ?, 0, 0, '')
             """,
             (task_type, "pending", serialized_payload, created_at),
@@ -937,17 +1168,17 @@ def create_task(project: ProjectInfo, task_type: str, payload: dict[str, object]
 
 
 def update_task_status(
-    project: ProjectInfo,
-    task_id: int,
-    *,
-    status: str,
-    result: dict[str, object] | None = None,
-    error: str = "",
-    progress_current: int | None = None,
-    progress_total: int | None = None,
-    progress_message: str | None = None,
-    started_at: str | None = None,
-    finished_at: str | None = None,
+        project: ProjectInfo,
+        task_id: int,
+        *,
+        status: str,
+        result: dict[str, object] | None = None,
+        error: str = "",
+        progress_current: int | None = None,
+        progress_total: int | None = None,
+        progress_message: str | None = None,
+        started_at: str | None = None,
+        finished_at: str | None = None,
 ) -> TaskRecord:
     existing = get_task(project, task_id)
     if existing is None:
@@ -965,7 +1196,14 @@ def update_task_status(
         connection.execute(
             """
             UPDATE tasks
-            SET status = ?, result = ?, error = ?, progress_current = ?, progress_total = ?, progress_message = ?, started_at = ?, finished_at = ?
+            SET status           = ?,
+                result           = ?,
+                error            = ?,
+                progress_current = ?,
+                progress_total   = ?,
+                progress_message = ?,
+                started_at       = ?,
+                finished_at      = ?
             WHERE id = ?
             """,
             (
@@ -1005,7 +1243,18 @@ def get_task(project: ProjectInfo, task_id: int) -> TaskRecord | None:
         _ensure_schema(connection)
         row = connection.execute(
             """
-            SELECT id, task_type, status, payload, result, error, progress_current, progress_total, progress_message, created_at, started_at, finished_at
+            SELECT id,
+                   task_type,
+                   status,
+                   payload,
+                   result,
+                   error,
+                   progress_current,
+                   progress_total,
+                   progress_message,
+                   created_at,
+                   started_at,
+                   finished_at
             FROM tasks
             WHERE id = ?
             """,
@@ -1036,7 +1285,18 @@ def list_tasks(project: ProjectInfo) -> list[TaskRecord]:
         _ensure_schema(connection)
         rows = connection.execute(
             """
-            SELECT id, task_type, status, payload, result, error, progress_current, progress_total, progress_message, created_at, started_at, finished_at
+            SELECT id,
+                   task_type,
+                   status,
+                   payload,
+                   result,
+                   error,
+                   progress_current,
+                   progress_total,
+                   progress_message,
+                   created_at,
+                   started_at,
+                   finished_at
             FROM tasks
             ORDER BY id DESC
             """
