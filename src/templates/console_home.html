@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>EasyDataset 项目首页</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='console.css') }}">
+</head>
+<body>
+<div class="page-shell">
+    <header class="hero">
+        <div>
+            <p class="eyebrow">EasyDataset</p>
+            <h1>数据集合成平台</h1>
+        </div>
+        <div class="hero-actions">
+            <button id="refresh-project-card" class="ghost-button">刷新</button>
+            <button id="new-project-btn" class="primary-button">新建项目</button>
+        </div>
+    </header>
+
+    <main class="home-grid">
+        <section class="panel highlight-panel">
+            <div class="panel-header">
+                <div>
+                    <h2>项目列表</h2>
+                </div>
+            </div>
+            <div id="project-card-container" class="project-card-grid">
+                <div class="empty-state">正在加载项目信息。</div>
+            </div>
+        </section>
+    </main>
+
+    <div id="toast" class="toast" hidden></div>
+
+    <div id="new-project-modal" class="modal-overlay" hidden>
+        <div class="modal-panel">
+            <div class="modal-header">
+                <h3>新建项目</h3>
+                <button id="close-modal-btn" class="icon-button" aria-label="关闭">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label for="project-name-input">项目名称</label>
+                    <input type="text" id="project-name-input" placeholder="仅支持英文、数字和下划线" autocomplete="off" spellcheck="false">
+                    <p id="project-name-hint" class="form-hint"></p>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button id="cancel-new-project-btn" class="ghost-button">取消</button>
+                <button id="confirm-new-project-btn" class="primary-button">创建</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="auth-overlay" class="auth-overlay" hidden>
+        <div class="auth-panel">
+            <h2>输入网页密码</h2>
+            <p id="auth-message" class="muted-copy">请输入网页密码后继续使用。</p>
+            <form id="auth-form" class="stack-form">
+                <label>
+                    <span>网页密码</span>
+                    <input id="auth-password-input" type="password" autocomplete="current-password" required>
+                </label>
+                <p id="auth-error" class="form-hint error"></p>
+                <div class="form-actions">
+                    <button id="auth-submit" type="submit" class="primary-button">进入页面</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<script src="{{ url_for('static', filename='auth.js') }}" defer></script>
+<script src="{{ url_for('static', filename='console-home.js') }}" defer></script>
+</body>
+</html>

@@ -17,7 +17,7 @@ pyproject.toml      # Python 项目配置
 ## 核心功能
 
 ### 1. 文件处理
-- **支持格式**: PDF, Markdown, DOCX, TXT, EPUB
+- **支持格式**: PDF, Markdown, DOCX, TXT
 - **流程**: 上传 → 转为 Markdown → 存入项目 files/ 目录
 
 ### 2. 文本分块 (`lib/file/text-splitter.js`)
@@ -53,12 +53,17 @@ pyproject.toml      # Python 项目配置
 - 支持思维链（CoT）并可优化
 - 答案类型: `text`, `label`, `custom_format`
 
-### 5. 用户认证
+### 5. 评估数据集
+- 支持生成多种题型：判断题、单选题、多选题、简答题、开放题
+- 使用 Judge Model 自动评估模型回答质量
+- 支持人工盲测（Arena）对比两个模型
+
+### 6. 用户认证
 - **CLI**: 拥有所有权限，可创建用户、列出用户（用户名和密码）
 - **Web**: 需要登录验证，支持 Session/Cookie 认证
 - 内置用户表，简单密码存储（内网使用）
 
-### 6. 数据库模型
+### 7. 数据库模型
 
 从 Prisma Schema (`easy-dataset-gui/prisma/schema.prisma`) 转换为 Python 模型:
 
@@ -69,11 +74,15 @@ pyproject.toml      # Python 项目配置
 | `Chunks` | 分块后的文本片段 |
 | `Questions` | 生成的问题 |
 | `Datasets` | Q&A 对（用于导出） |
+| `DatasetConversations` | 多轮对话数据集 |
 | `Tags` | 层级标签树 |
 | `ModelConfig` | LLM Provider 配置 |
 | `Task` | 后台任务跟踪 |
-| `GaPairs` | 体裁/受众对 |
+| `GaPairs` | 体裁/受众对（用于问题扩展）|
 | `UploadFiles` | 原始上传文件 |
+| `CustomPrompts` | 自定义提示词模板 |
+| `EvalDatasets` | 评估数据集 |
+| `EvalResults` | 评估结果 |
 | `LlmUsageLogs` | API 使用统计 |
 
 关键 Task 类型:
@@ -102,9 +111,15 @@ src/
 │   ├── chunk.py
 │   ├── question.py
 │   ├── dataset.py
+│   ├── dataset_conversation.py  # 多轮对话
 │   ├── tag.py
-│   ├── model_config.py
+│   ├── model_config.py       # LLM 配置
 │   ├── task.py
+│   ├── ga_pair.py            # GA 对
+│   ├── upload_file.py
+│   ├── custom_prompt.py
+│   ├── eval_dataset.py       # 评估数据集
+│   ├── eval_result.py
 │   └── llm_usage_log.py
 ├── schemas/                  # Pydantic 请求/响应模型
 │   ├── __init__.py
@@ -168,7 +183,7 @@ easydataset status                     # 显示项目状态
 
 ## 数据库
 
-使用 SQLite（兼容 `aiosqlite` 异步支持）。参考 `easy-dataset-gui/prisma/schema.prisma` 的完整数据模型。
+使用 **SQLite** 数据库（通过 `aiosqlite` 支持异步操作）。参考 `easy-dataset-gui/prisma/schema.prisma` 的完整数据模型。
 
 ## 关键参考文件
 
@@ -184,23 +199,31 @@ easydataset status                     # 显示项目状态
 
 ## 开发命令
 
+本项目使用 **uv** 管理依赖和运行。
+
 ```bash
 # 安装依赖
-pip install -e .
+uv sync
+
+# 安装额外依赖
+uv add <package>
 
 # 运行开发服务器
-flask --app src.app run --debug
+uv run flask --app src.app run --debug
+
+# 运行 CLI
+uv run easydataset <command>
 
 # 数据库初始化
-flask db init
-flask db migrate
-flask db upgrade
+uv run flask db init
+uv run flask db migrate
+uv run flask db upgrade
 
 # 运行测试
-pytest
+uv run pytest
 
 # 单个测试
-pytest tests/test_text_splitter.py -v
+uv run pytest tests/test_text_splitter.py -v
 ```
 
 ## 导出格式

@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>EasyDataset {{ section_title }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='console.css') }}">
+</head>
+<body data-console-section="{{ current_section }}" data-project-name="{{ project_name }}">
+<div class="admin-shell">
+    <aside class="sidebar">
+        <div class="sidebar-brand">
+            <p class="eyebrow">EasyDataset</p>
+            <h1>{{ project_info.name if project_info else project_name }}</h1>
+        </div>
+        <div class="sidebar-actions">
+            <a href="/console" class="ghost-button">返回首页</a>
+        </div>
+        <nav class="sidebar-nav">
+            {% for section_key, section_name in sections.items() %}
+            <a
+                    href="{{ url_for('console_project', project_name=project_name, section=section_key) }}"
+                    class="sidebar-link {% if section_key == current_section %}active{% endif %}"
+            >
+                {{ section_name }}
+            </a>
+            {% endfor %}
+        </nav>
+    </aside>
+
+    <main class="admin-main">
+        <div class="top-return-bar">
+            <div class="header-actions">
+                <button id="page-refresh" class="ghost-button">刷新</button>
+            </div>
+        </div>
+
+        <section id="section-overview" class="section-panel {% if current_section != 'overview' %}hidden{% endif %}">
+            <div class="admin-grid overview-grid">
+                <section class="panel overview-panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>项目总览</h2>
+                        </div>
+                        <span id="project-status" class="status-pill neutral">未加载</span>
+                    </div>
+                    <div id="project-summary" class="metric-grid"></div>
+                </section>
+
+                <section class="panel overview-panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>LLM接入 <span id="config-status" class="status-pill neutral">未加载</span></h2>
+                        </div>
+                        <button type="button" id="edit-config" class="ghost-button">编辑</button>
+                    </div>
+                    <div id="config-summary" class="config-overview subtle-box">尚未加载配置。</div>
+                    <form id="config-form" class="stack-form hidden-form">
+                        <label>
+                            <span>接口地址：</span>
+                            <input name="endpoint" type="url" placeholder="https://your-host/v1">
+                        </label>
+                        <label>
+                            <span>模型 ID：</span>
+                            <input name="model_id" type="text" placeholder="例如 glm-4-9b-chat">
+                        </label>
+                        <label>
+                            <span>API Key：</span>
+                            <input name="api_key" type="password" placeholder="输入后会写入当前项目">
+                        </label>
+                        <div class="form-actions">
+                            <button type="submit" class="primary-button">保存配置</button>
+                            <button type="button" id="cancel-config-edit" class="ghost-button">取消</button>
+                        </div>
+                    </form>
+                </section>
+            </div>
+        </section>
+
+        <section id="section-files" class="section-panel {% if current_section != 'files' %}hidden{% endif %}">
+            <div class="admin-grid files-grid">
+                <section class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>文件导入</h2>
+                        </div>
+                    </div>
+                    <form id="import-form" class="stack-form">
+                        <label>
+                            <span>选择文件</span>
+                            <input name="file" type="file" accept=".txt,.md" multiple>
+                        </label>
+                        <div class="form-actions">
+                            <button type="submit" class="primary-button">批量上传文件</button>
+                        </div>
+                    </form>
+                    <div class="panel-divider"></div>
+                    <div class="panel-header">
+                        <div>
+                            <h2>文本分块</h2>
+                        </div>
+                    </div>
+                    <form id="split-form" class="stack-form">
+                        <div class="stack-field">
+                            <span>分块策略</span>
+                            <div class="choice-group">
+                                <label class="choice-pill">
+                                    <input type="radio" name="strategy" value="recursive" checked>
+                                    <span>递归切分</span>
+                                </label>
+                                <label class="choice-pill">
+                                    <input type="radio" name="strategy" value="text">
+                                    <span>按字数切分</span>
+                                </label>
+                            </div>
+                        </div>
+                        <label>
+                            <span>块大小</span>
+                            <input name="chunk_size" type="number" min="100" step="100" value="1500">
+                        </label>
+                        <label>
+                            <span>块重叠长度</span>
+                            <input name="chunk_overlap" type="number" min="0" step="50" value="200">
+                        </label>
+                        <div class="subtle-box">在下面列表中选中文档，然后切块。</div>
+                        <div class="form-actions">
+                            <button type="submit" class="primary-button">启动分块</button>
+                        </div>
+                    </form>
+                </section>
+                <section class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>文件列表 <span id="file-list-count" class="title-count">(0/0)</span></h2>
+                        </div>
+                        <div class="header-actions">
+                            <button type="button" id="select-all-files" class="ghost-button">全选</button>
+                            <button type="button" id="clear-all-files" class="ghost-button">取消全选</button>
+                            <button type="button" id="delete-selected-files" class="danger-button">删除</button>
+                        </div>
+                    </div>
+                    <div id="file-list" class="table-list empty-state">暂无文件。</div>
+                </section>
+            </div>
+        </section>
+
+        <section id="section-chunks" class="section-panel {% if current_section != 'chunks' %}hidden{% endif %}">
+            <div class="admin-grid two-up-grid">
+                <section class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>训练集生成</h2>
+                        </div>
+                    </div>
+                    <form id="questions-form" class="stack-form">
+                        <label>
+                            <span>每个分块生成问题数</span>
+                            <input name="count" type="number" min="1" max="10" value="3">
+                        </label>
+                        <div class="subtle-box">选中分块，然后生成问题。</div>
+                        <div class="form-actions">
+                            <button type="submit" class="primary-button">生成问题</button>
+                        </div>
+                    </form>
+                </section>
+                <section class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>测试集生成</h2>
+                        </div>
+                    </div>
+                    <form id="eval-form" class="stack-form">
+                        <div class="stack-field">
+                            <span>题型</span>
+                            <div class="choice-group">
+                                <label class="choice-pill">
+                                    <input type="radio" name="question_type" value="single_choice" checked>
+                                    <span>单选题</span>
+                                </label>
+                                <label class="choice-pill">
+                                    <input type="radio" name="question_type" value="multiple_choice">
+                                    <span>多选题</span>
+                                </label>
+                                <label class="choice-pill">
+                                    <input type="radio" name="question_type" value="true_false">
+                                    <span>判断题</span>
+                                </label>
+                                <label class="choice-pill">
+                                    <input type="radio" name="question_type" value="short_answer">
+                                    <span>简答题</span>
+                                </label>
+                                <label class="choice-pill">
+                                    <input type="radio" name="question_type" value="open_ended">
+                                    <span>开放题</span>
+                                </label>
+                            </div>
+                        </div>
+                        <label>
+                            <span>每个分块生成题目数</span>
+                            <input name="count" type="number" min="1" max="20" value="3">
+                        </label>
+                        <div class="subtle-box">选中分块，然后生成测试集题目。</div>
+                        <div class="form-actions">
+                            <button type="submit" class="primary-button">生成测试集</button>
+                        </div>
+                    </form>
+                </section>
+                <section class="panel wide-panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>文本分块 <span id="chunk-list-count" class="title-count">(0/0)</span></h2>
+                        </div>
+                        <div class="header-actions">
+                            <button type="button" id="select-all-chunks" class="ghost-button">全选</button>
+                            <button type="button" id="clear-all-chunks" class="ghost-button">取消全选</button>
+                            <button type="button" id="delete-selected-chunks" class="danger-button">删除</button>
+                        </div>
+                    </div>
+                    <div id="chunk-list" class="table-list empty-state">暂无分块。</div>
+                </section>
+            </div>
+        </section>
+
+        <section id="section-qa" class="section-panel {% if current_section != 'qa' %}hidden{% endif %}">
+            <div class="admin-grid qa-grid two-up-grid">
+                <section class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>创建答案任务</h2>
+                        </div>
+                    </div>
+                    <form id="answers-form" class="stack-form">
+                        <div class="subtle-box">会基于选中问题逐条生成答案。</div>
+                        <div class="form-actions">
+                            <button type="submit" class="primary-button">生成答案</button>
+                        </div>
+                    </form>
+                </section>
+
+                <section class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>创建导出任务</h2>
+                        </div>
+                    </div>
+                    <form id="export-form" class="stack-form">
+                        <div class="subtle-box">点击后会直接通过浏览器下载导出数据集。</div>
+                        <div class="form-actions">
+                            <button type="submit" class="primary-button">下载数据集</button>
+                        </div>
+                    </form>
+                </section>
+                <section class="panel wide-panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>问题与答案 <span id="qa-list-count" class="title-count">(0/0)</span></h2>
+                        </div>
+                        <div class="header-actions">
+                            <button type="button" id="select-all-qa" class="ghost-button">全选</button>
+                            <button type="button" id="clear-all-qa" class="ghost-button">取消全选</button>
+                            <button type="button" id="delete-selected-qa" class="danger-button">删除</button>
+                        </div>
+                    </div>
+                    <div id="qa-list" class="table-list empty-state">暂无问答。</div>
+                </section>
+            </div>
+        </section>
+
+        <section id="section-tasks" class="section-panel {% if current_section != 'tasks' %}hidden{% endif %}">
+            <div class="panel wide-panel">
+                <div class="panel-header">
+                    <div>
+                        <h2>任务队列与状态</h2>
+                    </div>
+                </div>
+                <div id="task-list" class="table-list empty-state">暂无任务。</div>
+            </div>
+        </section>
+
+        <section id="section-evals" class="section-panel {% if current_section != 'evals' %}hidden{% endif %}">
+            <div class="panel wide-panel">
+                <div class="panel-header">
+                    <div>
+                        <h2>测试集 <span id="eval-list-count" class="title-count">(0/0)</span></h2>
+                    </div>
+                    <div class="header-actions">
+                        <button type="button" id="export-selected-eval-type" class="ghost-button">导出当前题型</button>
+                        <button type="button" id="select-all-evals" class="ghost-button">全选</button>
+                        <button type="button" id="clear-all-evals" class="ghost-button">取消全选</button>
+                        <button type="button" id="delete-selected-evals" class="danger-button">删除</button>
+                    </div>
+                </div>
+                <div class="stack-field eval-filter-field" style="margin: 12px 0;">
+                    <div class="choice-group" id="eval-type-filter">
+                        <label class="choice-pill">
+                            <input type="radio" name="eval_filter_type" value="all" checked>
+                            <span>全部</span>
+                        </label>
+                        <label class="choice-pill">
+                            <input type="radio" name="eval_filter_type" value="single_choice">
+                            <span>单选题</span>
+                        </label>
+                        <label class="choice-pill">
+                            <input type="radio" name="eval_filter_type" value="multiple_choice">
+                            <span>多选题</span>
+                        </label>
+                        <label class="choice-pill">
+                            <input type="radio" name="eval_filter_type" value="true_false">
+                            <span>判断题</span>
+                        </label>
+                        <label class="choice-pill">
+                            <input type="radio" name="eval_filter_type" value="short_answer">
+                            <span>简答题</span>
+                        </label>
+                        <label class="choice-pill">
+                            <input type="radio" name="eval_filter_type" value="open_ended">
+                            <span>开放题</span>
+                        </label>
+                    </div>
+                </div>
+                <div id="eval-list" class="table-list empty-state">暂无测试集。</div>
+            </div>
+        </section>
+
+      </main>
+    </div>
+
+<div id="toast" class="toast" hidden></div>
+<div id="auth-overlay" class="auth-overlay" hidden>
+    <div class="auth-panel">
+        <h2>输入网页密码</h2>
+        <p id="auth-message" class="muted-copy">请输入网页密码后继续使用。</p>
+        <form id="auth-form" class="stack-form">
+            <label>
+                <span>网页密码</span>
+                <input id="auth-password-input" type="password" autocomplete="current-password" required>
+            </label>
+            <p id="auth-error" class="form-hint error"></p>
+            <div class="form-actions">
+                <button id="auth-submit" type="submit" class="primary-button">进入页面</button>
+            </div>
+        </form>
+    </div>
+</div>
+<script src="{{ url_for('static', filename='auth.js') }}" defer></script>
+<script src="{{ url_for('static', filename='console.js') }}" defer></script>
+</body>
+</html>

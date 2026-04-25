@@ -2,3 +2,38 @@ easy-dataset-gui/
 .venv/
 *.pyc
 __pycache__/
+/uv.lock
+/projects/
+
+# Flask
+instance/
+*.log
+
+# Python
+dist/
+build/
+*.egg-info/
+*.egg
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment
+.env
+.env.local
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# IDE
+.idea/
+.vscode/
+
+# macOS
+.DS_Store
+
+# Temporary files
+*.tmp
+*.temp
