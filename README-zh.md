@@ -6,7 +6,7 @@ EasyDataset-py 是一个面向 LLM 微调数据集、测试集生成的轻量化
 
 ## 为什么开发这个项目
 
-[ConardLi/easy-dataset](https://github.com/ConardLi/easy-dataset) 是一个功能完整、体验现代的 Easy Dataset 实现，适合在较新的浏览器和桌面环境中使用。
+[ConardLi/easy-dataset](https://github.com/ConardLi/easy-dataset) 是一个功能完整、体验现代的数据集合成工具，适合在较新的浏览器和桌面环境中使用。
 
 我们开发 EasyDataset-py 的主要原因是：支持 Chrome 60+ 的电脑浏览器。为此，本项目避免依赖较新的前端框架运行时能力，使用更朴素的服务端渲染、原生 JavaScript 和传统表单/API 交互，方便在内网、旧系统、旧版浏览器环境中部署和使用。
 
@@ -95,6 +95,27 @@ uv run flask --app src.app run --host 127.0.0.1 --port 5000
 ```
 
 然后访问：
+
+```text
+http://127.0.0.1:5000/console
+```
+
+## Docker 部署
+
+构建镜像：
+
+```bash
+docker build -t easydataset-py:latest .
+```
+
+启动或重启容器：
+
+```bash
+chmod +x ./docker-deploy.sh
+./docker-deploy.sh
+```
+
+部署脚本会启动名为 `easydataset` 的容器，将本地 `src/` 和 `projects/` 挂载到容器中，并在宿主机暴露 Web 控制台：
 
 ```text
 http://127.0.0.1:5000/console

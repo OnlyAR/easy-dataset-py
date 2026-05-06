@@ -2,8 +2,8 @@
 set -e
 
 CONTAINER_NAME="easydataset"
-IMAGE="easydataset-py:20260425"
-HOST_PORT=5001
+IMAGE="easydataset-py:latest"
+HOST_PORT=5000
 CONTAINER_PORT=5000
 
 # 获取脚本所在目录

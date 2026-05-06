@@ -6,7 +6,7 @@ EasyDataset-py is a lightweight tool for creating LLM fine-tuning datasets and e
 
 ## Why We Built This
 
-[ConardLi/easy-dataset](https://github.com/ConardLi/easy-dataset) is a more complete and modern Easy Dataset implementation for newer browsers and desktop environments.
+[ConardLi/easy-dataset](https://github.com/ConardLi/easy-dataset) is a more complete and modern dataset synthesis tool for newer browsers and desktop environments.
 
 We built EasyDataset-py for one specific reason: to support desktop browsers starting from Chrome 60+. To make that practical, this project avoids relying on modern frontend framework runtime features. It uses server-rendered pages, plain JavaScript, and traditional form/API interactions so it can be deployed more easily in intranet, legacy system, and older browser environments.
 
@@ -95,6 +95,27 @@ uv run flask --app src.app run --host 127.0.0.1 --port 5000
 ```
 
 Then visit:
+
+```text
+http://127.0.0.1:5000/console
+```
+
+## Docker Deployment
+
+Build the image:
+
+```bash
+docker build -t easydataset-py:latest .
+```
+
+Start or restart the container:
+
+```bash
+chmod +x ./docker-deploy.sh
+./docker-deploy.sh
+```
+
+The deployment script starts a container named `easydataset`, mounts local `src/` and `projects/` into the container, and exposes the Web console at:
 
 ```text
 http://127.0.0.1:5000/console
