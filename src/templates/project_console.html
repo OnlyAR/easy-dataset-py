@@ -140,6 +140,7 @@
                         </div>
                     </div>
                     <div id="file-list" class="table-list empty-state">暂无文件。</div>
+                    <div id="file-pagination" class="pagination-bar"></div>
                 </section>
             </div>
         </section>
@@ -263,6 +264,7 @@
                         </div>
                     </div>
                     <div id="qa-list" class="table-list empty-state">暂无问答。</div>
+                    <div id="qa-pagination" class="pagination-bar"></div>
                 </section>
             </div>
         </section>
@@ -275,6 +277,7 @@
                     </div>
                 </div>
                 <div id="task-list" class="table-list empty-state">暂无任务。</div>
+                <div id="task-pagination" class="pagination-bar"></div>
             </div>
         </section>
 
@@ -320,6 +323,7 @@
                     </div>
                 </div>
                 <div id="eval-list" class="table-list empty-state">暂无测试集。</div>
+                <div id="eval-pagination" class="pagination-bar"></div>
             </div>
         </section>
 
@@ -339,6 +343,7 @@
                         <button type="button" id="open-add-eval-model" class="primary-button">添加模型</button>
                     </div>
                     <div id="eval-model-list" class="table-list empty-state">暂无模型。</div>
+                    <div id="eval-model-pagination" class="pagination-bar"></div>
                 </section>
             </div>
 
@@ -351,6 +356,7 @@
                         <button type="button" id="open-add-question-bank" class="primary-button">添加题库</button>
                     </div>
                     <div id="question-bank-list" class="table-list empty-state">暂无题库。</div>
+                    <div id="question-bank-list-pagination" class="pagination-bar"></div>
                 </section>
             </div>
 
@@ -363,6 +369,7 @@
                         <button type="button" id="open-create-model-eval-task" class="primary-button">创建评测任务</button>
                     </div>
                     <div id="model-eval-task-list" class="table-list empty-state">暂无评测任务。</div>
+                    <div id="model-eval-task-pagination" class="pagination-bar"></div>
                 </section>
                 <section class="panel wide-panel hidden" id="model-eval-task-detail-panel">
                     <div class="panel-header">
@@ -422,11 +429,18 @@
             </label>
             <div class="subtle-box">仅可选择单选题、多选题和判断题。</div>
             <div class="question-bank-filter-bar">
-                <button type="button" class="tab-button active" data-question-bank-filter="all">全部</button>
-                <button type="button" class="tab-button" data-question-bank-filter="single_choice">单选题</button>
-                <button type="button" class="tab-button" data-question-bank-filter="multiple_choice">多选题</button>
-                <button type="button" class="tab-button" data-question-bank-filter="true_false">判断题</button>
+                <div class="question-bank-filter-actions">
+                    <button type="button" class="tab-button active" data-question-bank-filter="all">全部</button>
+                    <button type="button" class="tab-button" data-question-bank-filter="single_choice">单选题</button>
+                    <button type="button" class="tab-button" data-question-bank-filter="multiple_choice">多选题</button>
+                    <button type="button" class="tab-button" data-question-bank-filter="true_false">判断题</button>
+                </div>
+                <div class="question-bank-bulk-actions">
+                    <button type="button" id="select-all-question-bank-items" class="ghost-button">全选</button>
+                    <button type="button" id="clear-all-question-bank-items" class="ghost-button">取消全选</button>
+                </div>
             </div>
+            <div id="question-bank-selected-count" class="question-bank-selected-count">已选 0 题</div>
             <div id="question-bank-question-list" class="table-list compact-list empty-state">暂无可选题目。</div>
             <div id="question-bank-pagination" class="pagination-bar"></div>
             <div class="form-actions">
