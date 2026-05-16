@@ -57,7 +57,7 @@ class OpenAICompatibleClient:
                 attempt,
                 max_attempts,
                 endpoint,
-                json.dumps(payload, ensure_ascii=False),
+                json.dumps(payload, ensure_ascii=False, indent=2),
             )
             try:
                 with request.urlopen(http_request) as response:
@@ -120,5 +120,5 @@ class OpenAICompatibleClient:
                 )
         elapsed_ms = int((time.monotonic() - started) * 1000)
         logger.info("Model %s call succeeded, elapsed=%sms", self.config.model_id, elapsed_ms)
-        logger.debug("LLM response payload=%s", json.dumps(data, ensure_ascii=False))
+        logger.debug("LLM response payload=%s", json.dumps(data, ensure_ascii=False, indent=2))
         return content
