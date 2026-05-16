@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from time import localtime, strftime
 
@@ -10,6 +11,7 @@ from time import localtime, strftime
 DEFAULT_LOG_FORMAT = "%(asctime)s %(levelname)s [%(name)s] %(message)s"
 DEFAULT_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 DEFAULT_LOG_DIR = Path("log")
+DEFAULT_LOG_FILE = "easydataset.log"
 DEFAULT_MAX_BYTES = 1024 * 1024
 
 
@@ -50,18 +52,27 @@ def setup_logger(
 
 
 class SizeRotatingFileHandler(logging.FileHandler):
-    """Rotate log files by size using timestamped filenames."""
+    """Rotate one active log file by size with an inter-process file lock."""
 
     def __init__(self, log_dir: Path, max_bytes: int = DEFAULT_MAX_BYTES) -> None:
         self.log_dir = log_dir.resolve()
         self.max_bytes = max_bytes
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        super().__init__(self._new_log_file(), encoding="utf-8")
+        self.lock_path = self.log_dir / f"{DEFAULT_LOG_FILE}.lock"
+        self._lock_stream = self.lock_path.open("a+", encoding="utf-8")
+        super().__init__(self.log_dir / DEFAULT_LOG_FILE, mode="a", encoding="utf-8")
 
     def emit(self, record: logging.LogRecord) -> None:
-        if self._should_rotate(record):
-            self._rotate()
-        super().emit(record)
+        with _FileLock(self._lock_stream):
+            self._reopen_if_needed()
+            if self._should_rotate(record):
+                self._rotate()
+            super().emit(record)
+
+    def close(self) -> None:
+        super().close()
+        if not self._lock_stream.closed:
+            self._lock_stream.close()
 
     def _should_rotate(self, record: logging.LogRecord) -> bool:
         if self.max_bytes <= 0:
@@ -77,10 +88,28 @@ class SizeRotatingFileHandler(logging.FileHandler):
         if self.stream:
             self.stream.close()
             self.stream = None
-        self.baseFilename = str(self._new_log_file())
+        active_path = Path(self.baseFilename)
+        if active_path.exists() and active_path.stat().st_size > 0:
+            active_path.rename(self._rotated_log_file())
         self.stream = self._open()
 
-    def _new_log_file(self) -> Path:
+    def _reopen_if_needed(self) -> None:
+        active_path = Path(self.baseFilename)
+        if self.stream is None:
+            self.stream = self._open()
+            return
+        if not active_path.exists():
+            self.stream.close()
+            self.stream = self._open()
+            return
+
+        active_stat = active_path.stat()
+        stream_stat = os.fstat(self.stream.fileno())
+        if active_stat.st_ino != stream_stat.st_ino or active_stat.st_dev != stream_stat.st_dev:
+            self.stream.close()
+            self.stream = self._open()
+
+    def _rotated_log_file(self) -> Path:
         timestamp = strftime("%Y%m%d-%H%M%S", localtime())
         candidate = self.log_dir / f"{timestamp}.log"
         index = 1
@@ -105,3 +134,20 @@ def _has_console_handler(logger: logging.Logger) -> bool:
         ):
             return True
     return False
+
+
+class _FileLock:
+    def __init__(self, stream) -> None:
+        self.stream = stream
+
+    def __enter__(self):
+        import fcntl
+
+        fcntl.flock(self.stream.fileno(), fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        import fcntl
+
+        fcntl.flock(self.stream.fileno(), fcntl.LOCK_UN)
+        return False
