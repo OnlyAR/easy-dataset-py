@@ -496,13 +496,30 @@ body.auth-locked {
 }
 
 .model-eval-tabs > * + *,
-.question-bank-filter-bar > * + * {
+.question-bank-filter-actions > * + *,
+.question-bank-bulk-actions > * + * {
   margin-left: 10px;
 }
 
 .question-bank-filter-bar {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.question-bank-filter-actions,
+.question-bank-bulk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.question-bank-selected-count {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 700;
 }
 
 .tab-button {
