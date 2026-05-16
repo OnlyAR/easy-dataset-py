@@ -1,17 +1,30 @@
 const state = {
   autoRefreshTimer: null,
   selectedFileIds: new Set(),
+  fileTotal: 0,
+  filePage: 1,
+  taskPage: 1,
+  chunks: [],
   selectedChunkIds: new Set(),
+  chunkTotal: 0,
   chunkPage: 1,
   expandedChunkId: null,
   selectedQuestionIds: new Set(),
+  questionTotal: 0,
+  qaPage: 1,
   selectedEvalIds: new Set(),
+  evalTotal: 0,
+  evalPage: 1,
   evalFilterType: "all",
   evalDatasets: [],
   evalModels: [],
+  evalModelPage: 1,
   questionBanks: [],
+  questionBankListPage: 1,
   modelEvalTasks: [],
+  modelEvalTaskPage: 1,
   questionBankSelectedEvalIds: new Set(),
+  questionBankCurrentPageEvalIds: [],
   questionBankFilterType: "all",
   questionBankPage: 1,
   activeModelEvalTab: "models",
@@ -213,6 +226,108 @@ function updateSelectionCount(nodeId, selectedCount, totalCount) {
   counter.textContent = "(" + selectedCount + "/" + totalCount + ")";
 }
 
+function getPagedItems(items, pageKey, pageSize) {
+  var size = pageSize || 10;
+  var totalPages = Math.max(1, Math.ceil(items.length / size));
+  if (state[pageKey] > totalPages) {
+    state[pageKey] = totalPages;
+  }
+  if (state[pageKey] < 1) {
+    state[pageKey] = 1;
+  }
+  var startIndex = (state[pageKey] - 1) * size;
+  return {
+    items: items.slice(startIndex, startIndex + size),
+    pageSize: size,
+    totalPages: totalPages,
+  };
+}
+
+function renderListPagination(containerId, totalItems, totalPages, pageKey, renderCallback) {
+  var container = $("#" + containerId);
+  if (!container) {
+    return;
+  }
+  if (!totalItems) {
+    container.innerHTML = "";
+    return;
+  }
+  var pageSize = 10;
+  var startItem = (state[pageKey] - 1) * pageSize + 1;
+  var endItem = Math.min(totalItems, state[pageKey] * pageSize);
+  container.innerHTML = `
+    <span class="pagination-summary">第 ${escapeHtml(startItem)}-${escapeHtml(endItem)} 条，共 ${escapeHtml(totalItems)} 条</span>
+    <div class="pagination-actions">
+      <button type="button" class="ghost-button row-action-button" data-list-page="prev" ${state[pageKey] <= 1 ? "disabled" : ""}>上一页</button>
+      <span class="meta-chip">${escapeHtml(state[pageKey])} / ${escapeHtml(totalPages)}</span>
+      <label class="pagination-jump">
+        <span>跳至</span>
+        <input type="number" min="1" max="${escapeHtml(totalPages)}" value="${escapeHtml(state[pageKey])}" data-list-page-input>
+      </label>
+      <button type="button" class="ghost-button row-action-button" data-list-page-jump>跳转</button>
+      <button type="button" class="ghost-button row-action-button" data-list-page="next" ${state[pageKey] >= totalPages ? "disabled" : ""}>下一页</button>
+    </div>
+  `;
+
+  eachNode(container.querySelectorAll("[data-list-page]"), function(button) {
+    button.addEventListener("click", function() {
+      if (button.disabled) {
+        return;
+      }
+      state[pageKey] += button.getAttribute("data-list-page") === "next" ? 1 : -1;
+      renderCallback();
+    });
+  });
+
+  var jumpInput = container.querySelector("[data-list-page-input]");
+  var jumpButton = container.querySelector("[data-list-page-jump]");
+  var jumpToPage = function() {
+    var targetPage = Number(jumpInput ? jumpInput.value : "");
+    if (!Number.isInteger(targetPage) || targetPage < 1 || targetPage > totalPages) {
+      showToast("页码超出范围，请输入 1 到 " + totalPages + " 之间的整数。", true);
+      if (jumpInput) {
+        jumpInput.value = String(state[pageKey]);
+      }
+      return;
+    }
+    if (targetPage === state[pageKey]) {
+      return;
+    }
+    state[pageKey] = targetPage;
+    renderCallback();
+  };
+  if (jumpButton) {
+    jumpButton.addEventListener("click", jumpToPage);
+  }
+  if (jumpInput) {
+    jumpInput.addEventListener("keydown", function(event) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        jumpToPage();
+      }
+    });
+  }
+}
+
+function updateFileSelectionUi() {
+  updateSelectionCount("file-list-count", state.selectedFileIds.size, state.fileTotal);
+}
+
+function updateChunkSelectionUi() {
+  var pageSize = 10;
+  var totalPages = Math.max(1, Math.ceil(state.chunkTotal / pageSize));
+  updateSelectionCount("chunk-list-count", state.selectedChunkIds.size, state.chunkTotal);
+  renderChunkPagination(state.chunkTotal, totalPages, pageSize, state.chunks);
+}
+
+function updateQuestionSelectionUi() {
+  updateSelectionCount("qa-list-count", state.selectedQuestionIds.size, state.questionTotal);
+}
+
+function updateEvalSelectionUi() {
+  updateSelectionCount("eval-list-count", state.selectedEvalIds.size, state.evalTotal);
+}
+
 function getChunkPreview(content) {
   var text = String(content == null ? "" : content);
   if (text.length <= 100) {
@@ -232,15 +347,16 @@ function renderTasks(tasks) {
   if (!container) {
     return;
   }
+  const paged = getPagedItems(tasks, "taskPage", 10);
   if (!tasks.length) {
     container.className = "table-list empty-state";
     container.textContent = "暂无任务。";
+    renderListPagination("task-pagination", 0, paged.totalPages, "taskPage", function() { renderTasks(tasks); });
     return;
   }
 
   container.className = "table-list";
-  container.innerHTML = tasks
-    .slice()
+  container.innerHTML = paged.items
     .map(
       (task) => `
         <article class="table-row">
@@ -265,6 +381,7 @@ function renderTasks(tasks) {
       `,
     )
     .join("");
+  renderListPagination("task-pagination", tasks.length, paged.totalPages, "taskPage", function() { renderTasks(tasks); });
 
   eachNode(container.querySelectorAll("[data-task-id]"), function(button) {
     button.addEventListener("click", async () => {
@@ -281,13 +398,15 @@ function renderTasks(tasks) {
 }
 
 function renderFiles(items) {
+  state.fileTotal = items.length;
   const availableIds = new Set(items.map((item) => item.id));
   state.selectedFileIds = filterSelectedIds(state.selectedFileIds, availableIds);
-  updateSelectionCount("file-list-count", state.selectedFileIds.size, items.length);
+  updateFileSelectionUi();
+  const paged = getPagedItems(items, "filePage", 10);
 
   renderSimpleRows(
     "#file-list",
-    items,
+    paged.items,
     (item) => `
       <article class="table-row file-row">
         <div class="file-checkbox">
@@ -314,6 +433,7 @@ function renderFiles(items) {
     `,
     "暂无文件。",
   );
+  renderListPagination("file-pagination", items.length, paged.totalPages, "filePage", function() { renderFiles(items); });
 
   eachNode(document.querySelectorAll("[data-file-id]"), function(checkbox) {
     checkbox.addEventListener("change", () => {
@@ -323,7 +443,7 @@ function renderFiles(items) {
       } else {
         state.selectedFileIds.delete(fileId);
       }
-      updateSelectionCount("file-list-count", state.selectedFileIds.size, items.length);
+      updateFileSelectionUi();
     });
   });
 }
@@ -344,6 +464,8 @@ function renderSimpleRows(selector, items, renderItem, emptyText) {
 }
 
 function renderChunks(items) {
+  state.chunks = items;
+  state.chunkTotal = items.length;
   const availableIds = new Set(items.map((item) => item.id));
   state.selectedChunkIds = filterSelectedIds(state.selectedChunkIds, availableIds);
   if (state.expandedChunkId !== null && !availableIds.has(state.expandedChunkId)) {
@@ -413,8 +535,7 @@ function renderChunks(items) {
       } else {
         state.selectedChunkIds.delete(chunkId);
       }
-      updateSelectionCount("chunk-list-count", state.selectedChunkIds.size, items.length);
-      renderChunkPagination(items.length, totalPages, pageSize, items);
+      updateChunkSelectionUi();
     });
   });
 
@@ -499,13 +620,15 @@ function renderChunkPagination(totalItems, totalPages, pageSize, allItems) {
 
 function renderQa(questions, datasets) {
   state.datasets = datasets;
+  state.questionTotal = questions.length;
   const datasetMap = new Map(datasets.map((item) => [item.question_id, item]));
   const availableIds = new Set(questions.map((item) => item.id));
   state.selectedQuestionIds = filterSelectedIds(state.selectedQuestionIds, availableIds);
-  updateSelectionCount("qa-list-count", state.selectedQuestionIds.size, questions.length);
+  updateQuestionSelectionUi();
+  const paged = getPagedItems(questions, "qaPage", 10);
   renderSimpleRows(
     "#qa-list",
-    questions,
+    paged.items,
     (item) => {
       const dataset = datasetMap.get(item.id);
       return `
@@ -540,6 +663,7 @@ function renderQa(questions, datasets) {
     },
     "暂无问答。",
   );
+  renderListPagination("qa-pagination", questions.length, paged.totalPages, "qaPage", function() { renderQa(questions, datasets); });
 
   eachNode(document.querySelectorAll("[data-question-id]"), function(checkbox) {
     checkbox.addEventListener("change", () => {
@@ -549,7 +673,7 @@ function renderQa(questions, datasets) {
       } else {
         state.selectedQuestionIds.delete(questionId);
       }
-      updateSelectionCount("qa-list-count", state.selectedQuestionIds.size, questions.length);
+      updateQuestionSelectionUi();
     });
   });
 }
@@ -559,12 +683,14 @@ function renderEvalDatasets(items) {
   const filteredItems = state.evalFilterType === "all"
     ? items
     : items.filter((item) => item.question_type === state.evalFilterType);
+  state.evalTotal = filteredItems.length;
   const availableIds = new Set(filteredItems.map((item) => item.id));
   state.selectedEvalIds = filterSelectedIds(state.selectedEvalIds, availableIds);
-  updateSelectionCount("eval-list-count", state.selectedEvalIds.size, filteredItems.length);
+  updateEvalSelectionUi();
+  const paged = getPagedItems(filteredItems, "evalPage", 10);
   renderSimpleRows(
     "#eval-list",
-    filteredItems,
+    paged.items,
     (item) => {
       const options = Array.isArray(item.options) ? item.options : [];
       const correctAnswer = Array.isArray(item.correct_answer)
@@ -604,6 +730,7 @@ function renderEvalDatasets(items) {
     },
     "暂无测试集。",
   );
+  renderListPagination("eval-pagination", filteredItems.length, paged.totalPages, "evalPage", function() { renderEvalDatasets(items); });
 
   eachNode(document.querySelectorAll("[data-eval-id]"), function(checkbox) {
     checkbox.addEventListener("change", () => {
@@ -613,7 +740,7 @@ function renderEvalDatasets(items) {
       } else {
         state.selectedEvalIds.delete(evalId);
       }
-      updateSelectionCount("eval-list-count", state.selectedEvalIds.size, filteredItems.length);
+      updateEvalSelectionUi();
     });
   });
 }
@@ -633,11 +760,30 @@ function objectiveEvalItems(items) {
   });
 }
 
+function getQuestionBankFilteredItems(items) {
+  const objectiveItems = objectiveEvalItems(items);
+  if (state.questionBankFilterType === "all") {
+    return objectiveItems;
+  }
+  return objectiveItems.filter(function(item) {
+    return item.question_type === state.questionBankFilterType;
+  });
+}
+
+function updateQuestionBankSelectedCount() {
+  const counter = $("#question-bank-selected-count");
+  if (!counter) {
+    return;
+  }
+  counter.textContent = "已选 " + state.questionBankSelectedEvalIds.size + " 题";
+}
+
 function renderEvalModels(items) {
   state.evalModels = items;
+  const paged = getPagedItems(items, "evalModelPage", 10);
   renderSimpleRows(
     "#eval-model-list",
-    items,
+    paged.items,
     (item) => `
       <article class="table-row">
         <header>
@@ -653,6 +799,7 @@ function renderEvalModels(items) {
     `,
     "暂无模型。",
   );
+  renderListPagination("eval-model-pagination", items.length, paged.totalPages, "evalModelPage", function() { renderEvalModels(items); });
 
   eachNode(document.querySelectorAll("[data-delete-eval-model-id]"), function(button) {
     button.addEventListener("click", function() {
@@ -676,9 +823,10 @@ function renderEvalModels(items) {
 
 function renderQuestionBanks(items) {
   state.questionBanks = items;
+  const paged = getPagedItems(items, "questionBankListPage", 10);
   renderSimpleRows(
     "#question-bank-list",
-    items,
+    paged.items,
     (item) => {
       const summary = item.summary || {};
       return `
@@ -700,6 +848,7 @@ function renderQuestionBanks(items) {
     },
     "暂无题库。",
   );
+  renderListPagination("question-bank-list-pagination", items.length, paged.totalPages, "questionBankListPage", function() { renderQuestionBanks(items); });
 
   eachNode(document.querySelectorAll("[data-delete-question-bank-id]"), function(button) {
     button.addEventListener("click", function() {
@@ -725,9 +874,7 @@ function renderQuestionBankPicker(items) {
   const objectiveItems = objectiveEvalItems(items);
   const availableIds = new Set(objectiveItems.map((item) => item.id));
   state.questionBankSelectedEvalIds = filterSelectedIds(state.questionBankSelectedEvalIds, availableIds);
-  const filteredItems = state.questionBankFilterType === "all"
-    ? objectiveItems
-    : objectiveItems.filter(function(item) { return item.question_type === state.questionBankFilterType; });
+  const filteredItems = getQuestionBankFilteredItems(items);
   const pageSize = 10;
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
   if (state.questionBankPage > totalPages) {
@@ -738,10 +885,12 @@ function renderQuestionBankPicker(items) {
   }
   const startIndex = (state.questionBankPage - 1) * pageSize;
   const pageItems = filteredItems.slice(startIndex, startIndex + pageSize);
+  state.questionBankCurrentPageEvalIds = pageItems.map(function(item) { return item.id; });
 
   eachNode(document.querySelectorAll("[data-question-bank-filter]"), function(button) {
     button.classList.toggle("active", button.getAttribute("data-question-bank-filter") === state.questionBankFilterType);
   });
+  updateQuestionBankSelectedCount();
 
   renderSimpleRows(
     "#question-bank-question-list",
@@ -801,7 +950,7 @@ function renderQuestionBankPagination(totalItems, totalPages, pageSize) {
   const startItem = (state.questionBankPage - 1) * pageSize + 1;
   const endItem = Math.min(totalItems, state.questionBankPage * pageSize);
   container.innerHTML = `
-    <span class="pagination-summary">第 ${escapeHtml(startItem)}-${escapeHtml(endItem)} 条，共 ${escapeHtml(totalItems)} 条；已选 ${escapeHtml(state.questionBankSelectedEvalIds.size)} 题</span>
+    <span class="pagination-summary">第 ${escapeHtml(startItem)}-${escapeHtml(endItem)} 条，共 ${escapeHtml(totalItems)} 条</span>
     <div class="pagination-actions">
       <button type="button" class="ghost-button row-action-button" data-question-bank-page="prev" ${state.questionBankPage <= 1 ? "disabled" : ""}>上一页</button>
       <span class="meta-chip">${escapeHtml(state.questionBankPage)} / ${escapeHtml(totalPages)}</span>
@@ -857,9 +1006,10 @@ function renderQuestionBankPagination(totalItems, totalPages, pageSize) {
 
 function renderModelEvalTasks(items) {
   state.modelEvalTasks = items;
+  const paged = getPagedItems(items, "modelEvalTaskPage", 10);
   renderSimpleRows(
     "#model-eval-task-list",
-    items,
+    paged.items,
     (item) => `
       <article class="table-row clickable-row" data-model-eval-task-id="${escapeHtml(item.id)}">
         <header>
@@ -881,6 +1031,7 @@ function renderModelEvalTasks(items) {
     `,
     "暂无评测任务。",
   );
+  renderListPagination("model-eval-task-pagination", items.length, paged.totalPages, "modelEvalTaskPage", function() { renderModelEvalTasks(items); });
 
   eachNode(document.querySelectorAll("[data-model-eval-task-id]"), function(row) {
     row.addEventListener("click", function() {
@@ -1156,11 +1307,13 @@ function initialize() {
       checkbox.checked = true;
       state.selectedFileIds.add(Number(checkbox.getAttribute("data-file-id")));
     });
+    updateFileSelectionUi();
   }); }
 
   el = $("#clear-all-files");
   if (el) { el.addEventListener("click", function() {
     clearSelections("[data-file-id]", state.selectedFileIds, "data-file-id");
+    updateFileSelectionUi();
   }); }
 
   el = $("#select-all-chunks");
@@ -1169,11 +1322,13 @@ function initialize() {
       checkbox.checked = true;
       state.selectedChunkIds.add(Number(checkbox.getAttribute("data-chunk-id")));
     });
+    updateChunkSelectionUi();
   }); }
 
   el = $("#clear-all-chunks");
   if (el) { el.addEventListener("click", function() {
     clearSelections("[data-chunk-id]", state.selectedChunkIds, "data-chunk-id");
+    updateChunkSelectionUi();
   }); }
 
   el = $("#delete-selected-files");
@@ -1240,11 +1395,13 @@ function initialize() {
       checkbox.checked = true;
       state.selectedQuestionIds.add(Number(checkbox.getAttribute("data-question-id")));
     });
+    updateQuestionSelectionUi();
   }); }
 
   el = $("#clear-all-qa");
   if (el) { el.addEventListener("click", function() {
     clearSelections("[data-question-id]", state.selectedQuestionIds, "data-question-id");
+    updateQuestionSelectionUi();
   }); }
 
   el = $("#delete-selected-qa");
@@ -1278,11 +1435,13 @@ function initialize() {
       checkbox.checked = true;
       state.selectedEvalIds.add(Number(checkbox.getAttribute("data-eval-id")));
     });
+    updateEvalSelectionUi();
   }); }
 
   el = $("#clear-all-evals");
   if (el) { el.addEventListener("click", function() {
     clearSelections("[data-eval-id]", state.selectedEvalIds, "data-eval-id");
+    updateEvalSelectionUi();
   }); }
 
   el = $("#delete-selected-evals");
@@ -1313,6 +1472,7 @@ function initialize() {
     radio.addEventListener("change", function() {
       if (radio.checked) {
         state.evalFilterType = radio.value;
+        state.evalPage = 1;
         renderEvalDatasets(state.evalDatasets);
       }
     });
@@ -1369,6 +1529,22 @@ function initialize() {
     state.questionBankPage = 1;
     renderQuestionBankPicker(state.evalDatasets);
     openModal("question-bank-modal");
+  }); }
+
+  el = $("#select-all-question-bank-items");
+  if (el) { el.addEventListener("click", function() {
+    state.questionBankCurrentPageEvalIds.forEach(function(itemId) {
+      state.questionBankSelectedEvalIds.add(itemId);
+    });
+    renderQuestionBankPicker(state.evalDatasets);
+  }); }
+
+  el = $("#clear-all-question-bank-items");
+  if (el) { el.addEventListener("click", function() {
+    state.questionBankCurrentPageEvalIds.forEach(function(itemId) {
+      state.questionBankSelectedEvalIds.delete(itemId);
+    });
+    renderQuestionBankPicker(state.evalDatasets);
   }); }
 
   el = $("#open-create-model-eval-task");
