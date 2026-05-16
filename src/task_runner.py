@@ -11,22 +11,27 @@ from .answer_generator import generate_answer_for_question
 from .eval_generator import generate_eval_questions_for_chunk
 from .exporter import build_export_rows, export_json, export_jsonl
 from .llm_client import LlmClientError
+from .model_evaluator import evaluate_single_question
 from .project_store import (
     append_eval_datasets_for_chunk,
     append_questions_for_chunk,
     ProjectInfo,
     create_task,
     get_model_config,
+    get_eval_model,
+    get_eval_question_bank,
     get_task,
     import_file_into_project,
     list_datasets,
     list_chunks,
+    list_eval_datasets_for_bank,
     list_imported_files,
     list_questions,
     replace_answer_for_question,
     replace_chunks,
     replace_eval_datasets_for_chunk,
     replace_questions_for_chunk,
+    save_model_eval_result,
     update_task_status,
 )
 from .question_generator import generate_questions_for_chunk
@@ -65,6 +70,8 @@ def _run_task(project: ProjectInfo, task_id: int) -> None:
             result = _run_generate_answers(project, task_id, payload)
         elif task.task_type == "generate-eval-datasets":
             result = _run_generate_eval_datasets(project, task_id, payload)
+        elif task.task_type == "model-evaluation":
+            result = _run_model_evaluation(project, task_id, payload)
         elif task.task_type == "export":
             result = _run_export(project, task_id, payload)
         else:
@@ -264,6 +271,78 @@ def _run_generate_answers(project: ProjectInfo, task_id: int, payload: dict[str,
         )
 
     return {"questions": total_questions, "answers": total_answers, "skipped": skipped_questions}
+
+
+def _run_model_evaluation(project: ProjectInfo, task_id: int, payload: dict[str, object]) -> dict[str, object]:
+    model_id = int(payload.get("model_id", 0))
+    bank_id = int(payload.get("bank_id", 0))
+    model = get_eval_model(project, model_id)
+    if model is None or not model.is_complete:
+        raise ValueError("评测模型不存在或配置不完整。")
+    bank = get_eval_question_bank(project, bank_id)
+    if bank is None:
+        raise ValueError("题库不存在。")
+
+    eval_datasets = list_eval_datasets_for_bank(project, bank_id)
+    if not eval_datasets:
+        raise ValueError("题库中没有题目。")
+
+    total_questions = len(eval_datasets)
+    correct_questions = 0
+    total_score = 0.0
+    by_type: dict[str, dict[str, int]] = {
+        "single_choice": {"total": 0, "correct": 0},
+        "multiple_choice": {"total": 0, "correct": 0},
+        "true_false": {"total": 0, "correct": 0},
+    }
+    update_task_status(
+        project,
+        task_id,
+        status="running",
+        progress_total=total_questions,
+        progress_message="Evaluating model",
+    )
+    for index, eval_dataset in enumerate(eval_datasets, start=1):
+        _check_cancelled(project, task_id)
+        result = evaluate_single_question(eval_dataset, model)
+        save_model_eval_result(
+            project,
+            task_id,
+            eval_dataset.id,
+            model_answer=result.model_answer,
+            score=result.score,
+            is_correct=result.is_correct,
+            judge_response=result.judge_response,
+            duration_ms=result.duration_ms,
+            status=result.status,
+            error_message=result.error_message,
+        )
+        type_summary = by_type.setdefault(eval_dataset.question_type, {"total": 0, "correct": 0})
+        type_summary["total"] += 1
+        if result.is_correct:
+            correct_questions += 1
+            type_summary["correct"] += 1
+        total_score += result.score
+        update_task_status(
+            project,
+            task_id,
+            status="running",
+            progress_current=index,
+            progress_total=total_questions,
+            progress_message=f"Evaluated question {index}/{total_questions}",
+        )
+
+    final_score = round((total_score / total_questions) * 100, 2) if total_questions else 0
+    return {
+        "model_id": model.id,
+        "model_name": model.name,
+        "bank_id": bank.id,
+        "bank_name": bank.name,
+        "score": final_score,
+        "total_questions": total_questions,
+        "correct_questions": correct_questions,
+        "by_type": by_type,
+    }
 
 
 def _run_generate_eval_datasets(project: ProjectInfo, task_id: int, payload: dict[str, object]) -> dict[str, object]:

@@ -17,22 +17,33 @@ from .llm_client import LlmClientError
 from .project_store import (
     append_questions_for_chunk,
     cancel_task,
+    create_eval_model,
+    create_eval_question_bank,
     delete_chunks,
+    delete_eval_model,
+    delete_eval_question_bank,
     delete_eval_datasets,
     delete_imported_files,
     delete_questions,
     find_project_root,
+    get_eval_model,
+    get_eval_question_bank,
     get_model_config,
     import_file_into_project,
     init_project,
     list_chunks,
     list_datasets,
     list_eval_datasets,
+    list_eval_datasets_for_bank,
+    list_eval_models,
+    list_eval_question_banks,
+    list_model_eval_results,
     list_imported_files,
     list_questions,
     load_project,
     replace_answer_for_question,
     replace_chunks,
+    summarize_eval_question_bank,
     set_model_config,
 )
 from .project_store import get_task, list_tasks
@@ -145,7 +156,45 @@ CONSOLE_SECTIONS = {
     "chunks": "文本分块",
     "qa": "训练集",
     "evals": "测试集",
+    "model-eval": "模型评测",
 }
+
+
+def _decode_eval_dataset(dataset):
+    try:
+        options = json.loads(dataset.options) if dataset.options else []
+    except json.JSONDecodeError:
+        options = []
+    try:
+        correct_answer = json.loads(dataset.correct_answer)
+    except json.JSONDecodeError:
+        correct_answer = dataset.correct_answer
+    return {
+        "id": dataset.id,
+        "chunk_id": dataset.chunk_id,
+        "question_index": dataset.question_index,
+        "question_type": dataset.question_type,
+        "question": dataset.question,
+        "options": options,
+        "correct_answer": correct_answer,
+        "tags": dataset.tags,
+        "note": dataset.note,
+        "created_at": dataset.created_at,
+    }
+
+
+def _task_payload(task):
+    try:
+        return json.loads(task.payload) if task.payload else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def _task_result(task):
+    try:
+        return json.loads(task.result) if task.result else {}
+    except json.JSONDecodeError:
+        return {}
 
 
 def create_app() -> Flask:
@@ -629,6 +678,258 @@ def create_app() -> Flask:
 
         deleted = delete_eval_datasets(project_info, [int(item_id) for item_id in eval_dataset_ids])
         return jsonify({"data": {"deleted": deleted}})
+
+    @app.get("/api/model-eval/models")
+    def api_model_eval_models():
+        project_info, error_response = _require_project(app)
+        if error_response is not None:
+            return error_response
+
+        return jsonify(
+            {
+                "data": [
+                    {
+                        "id": item.id,
+                        "name": item.name,
+                        "endpoint": item.endpoint,
+                        "model_id": item.model_id,
+                        "api_key_set": bool(item.api_key),
+                        "created_at": item.created_at,
+                    }
+                    for item in list_eval_models(project_info)
+                ]
+            }
+        )
+
+    @app.post("/api/model-eval/models")
+    def api_model_eval_create_model():
+        project_info, error_response = _require_project(app)
+        if error_response is not None:
+            return error_response
+
+        payload = request.get_json(silent=True) or {}
+        try:
+            model = create_eval_model(
+                project_info,
+                name=str(payload.get("name", "")),
+                endpoint=str(payload.get("endpoint", "")),
+                model_id=str(payload.get("model_id", "")),
+                api_key=str(payload.get("api_key", "")),
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        return jsonify(
+            {
+                "data": {
+                    "id": model.id,
+                    "name": model.name,
+                    "endpoint": model.endpoint,
+                    "model_id": model.model_id,
+                    "api_key_set": bool(model.api_key),
+                    "created_at": model.created_at,
+                }
+            }
+        ), 201
+
+    @app.post("/api/model-eval/models/<int:model_id>/delete")
+    def api_model_eval_delete_model(model_id: int):
+        project_info, error_response = _require_project(app)
+        if error_response is not None:
+            return error_response
+
+        deleted = delete_eval_model(project_info, model_id)
+        if not deleted:
+            return jsonify({"error": "模型不存在。"}), 404
+        return jsonify({"data": {"deleted": True}})
+
+    @app.get("/api/model-eval/question-banks")
+    def api_model_eval_question_banks():
+        project_info, error_response = _require_project(app)
+        if error_response is not None:
+            return error_response
+
+        data = []
+        for bank in list_eval_question_banks(project_info):
+            summary = summarize_eval_question_bank(project_info, bank.id)
+            data.append(
+                {
+                    "id": bank.id,
+                    "name": bank.name,
+                    "created_at": bank.created_at,
+                    "summary": summary,
+                }
+            )
+        return jsonify({"data": data})
+
+    @app.post("/api/model-eval/question-banks")
+    def api_model_eval_create_question_bank():
+        project_info, error_response = _require_project(app)
+        if error_response is not None:
+            return error_response
+
+        payload = request.get_json(silent=True) or {}
+        eval_dataset_ids = payload.get("eval_dataset_ids", [])
+        if not isinstance(eval_dataset_ids, list):
+            return jsonify({"error": "eval_dataset_ids 必须是列表。"}), 400
+        try:
+            bank = create_eval_question_bank(
+                project_info,
+                name=str(payload.get("name", "")),
+                eval_dataset_ids=[int(item_id) for item_id in eval_dataset_ids],
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        return jsonify(
+            {
+                "data": {
+                    "id": bank.id,
+                    "name": bank.name,
+                    "created_at": bank.created_at,
+                    "summary": summarize_eval_question_bank(project_info, bank.id),
+                }
+            }
+        ), 201
+
+    @app.post("/api/model-eval/question-banks/<int:bank_id>/delete")
+    def api_model_eval_delete_question_bank(bank_id: int):
+        project_info, error_response = _require_project(app)
+        if error_response is not None:
+            return error_response
+
+        deleted = delete_eval_question_bank(project_info, bank_id)
+        if not deleted:
+            return jsonify({"error": "题库不存在。"}), 404
+        return jsonify({"data": {"deleted": True}})
+
+    @app.get("/api/model-eval/tasks")
+    def api_model_eval_tasks():
+        project_info, error_response = _require_project(app)
+        if error_response is not None:
+            return error_response
+
+        data = []
+        for task in list_tasks(project_info):
+            if task.task_type != "model-evaluation":
+                continue
+            payload = _task_payload(task)
+            result = _task_result(task)
+            model = get_eval_model(project_info, int(payload.get("model_id", 0))) if payload.get("model_id") else None
+            bank = get_eval_question_bank(project_info, int(payload.get("bank_id", 0))) if payload.get("bank_id") else None
+            data.append(
+                {
+                    "id": task.id,
+                    "status": task.status,
+                    "progress_current": task.progress_current,
+                    "progress_total": task.progress_total,
+                    "progress_message": task.progress_message,
+                    "created_at": task.created_at,
+                    "started_at": task.started_at,
+                    "finished_at": task.finished_at,
+                    "error": task.error,
+                    "model_id": payload.get("model_id"),
+                    "model_name": result.get("model_name") or (model.name if model else ""),
+                    "bank_id": payload.get("bank_id"),
+                    "bank_name": result.get("bank_name") or (bank.name if bank else ""),
+                    "score": result.get("score"),
+                    "total_questions": result.get("total_questions"),
+                    "correct_questions": result.get("correct_questions"),
+                }
+            )
+        return jsonify({"data": data})
+
+    @app.post("/api/model-eval/tasks")
+    def api_model_eval_create_task():
+        project_info, error_response = _require_project(app)
+        if error_response is not None:
+            return error_response
+
+        payload = request.get_json(silent=True) or {}
+        model_id = int(payload.get("model_id", 0))
+        bank_id = int(payload.get("bank_id", 0))
+        if get_eval_model(project_info, model_id) is None:
+            return jsonify({"error": "请选择有效的评测模型。"}), 400
+        if get_eval_question_bank(project_info, bank_id) is None:
+            return jsonify({"error": "请选择有效的题库。"}), 400
+
+        task_id = submit_task(project_info, "model-evaluation", {"model_id": model_id, "bank_id": bank_id})
+        return jsonify({"data": {"task_id": task_id}}), 202
+
+    @app.get("/api/model-eval/tasks/<int:task_id>")
+    def api_model_eval_task_detail(task_id: int):
+        project_info, error_response = _require_project(app)
+        if error_response is not None:
+            return error_response
+
+        task = get_task(project_info, task_id)
+        if task is None or task.task_type != "model-evaluation":
+            return jsonify({"error": "模型评测任务不存在。"}), 404
+
+        payload = _task_payload(task)
+        result = _task_result(task)
+        bank_id = int(payload.get("bank_id", 0))
+        question_rows = {}
+        for eval_dataset in list_eval_datasets_for_bank(project_info, bank_id):
+            decoded = _decode_eval_dataset(eval_dataset)
+            question_rows[decoded["id"]] = decoded
+        result_rows = {item.eval_dataset_id: item for item in list_model_eval_results(project_info, task_id)}
+        items = []
+        by_type = {
+            "single_choice": {"total": 0, "correct": 0},
+            "multiple_choice": {"total": 0, "correct": 0},
+            "true_false": {"total": 0, "correct": 0},
+        }
+        correct_questions = 0
+        for question_id, question in question_rows.items():
+            row = result_rows.get(question_id)
+            is_correct = bool(row and row.is_correct)
+            if row and is_correct:
+                correct_questions += 1
+            type_summary = by_type.setdefault(question["question_type"], {"total": 0, "correct": 0})
+            type_summary["total"] += 1
+            if is_correct:
+                type_summary["correct"] += 1
+            items.append(
+                {
+                    "question": question,
+                    "model_answer": row.model_answer if row else "",
+                    "score": row.score if row else 0,
+                    "is_correct": is_correct,
+                    "status": row.status if row else "pending",
+                    "error_message": row.error_message if row else "",
+                    "duration_ms": row.duration_ms if row else 0,
+                }
+            )
+
+        total_questions = len(question_rows)
+        score = result.get("score")
+        if score is None:
+            score = round((correct_questions / total_questions) * 100, 2) if total_questions else 0
+        model = get_eval_model(project_info, int(payload.get("model_id", 0))) if payload.get("model_id") else None
+        bank = get_eval_question_bank(project_info, bank_id) if bank_id else None
+        return jsonify(
+            {
+                "data": {
+                    "id": task.id,
+                    "status": task.status,
+                    "score": score,
+                    "total_questions": result.get("total_questions", total_questions),
+                    "correct_questions": result.get("correct_questions", correct_questions),
+                    "by_type": result.get("by_type") or by_type,
+                    "model_name": result.get("model_name") or (model.name if model else ""),
+                    "bank_name": result.get("bank_name") or (bank.name if bank else ""),
+                    "progress_current": task.progress_current,
+                    "progress_total": task.progress_total,
+                    "progress_message": task.progress_message,
+                    "error": task.error,
+                    "items": items,
+                    "created_at": task.created_at,
+                    "started_at": task.started_at,
+                    "finished_at": task.finished_at,
+                }
+            }
+        )
 
     @app.post("/api/generate-answers")
     def api_generate_answers():

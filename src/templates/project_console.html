@@ -217,6 +217,7 @@
                         </div>
                     </div>
                     <div id="chunk-list" class="table-list empty-state">暂无分块。</div>
+                    <div id="chunk-pagination" class="pagination-bar"></div>
                 </section>
             </div>
         </section>
@@ -322,10 +323,139 @@
             </div>
         </section>
 
+        <section id="section-model-eval" class="section-panel {% if current_section != 'model-eval' %}hidden{% endif %}">
+            <div class="model-eval-tabs" role="tablist">
+                <button type="button" class="tab-button active" data-model-eval-tab="models">配置模型</button>
+                <button type="button" class="tab-button" data-model-eval-tab="banks">配置题库</button>
+                <button type="button" class="tab-button" data-model-eval-tab="tasks">评测任务</button>
+            </div>
+
+            <div id="model-eval-tab-models" class="model-eval-tab-panel">
+                <section class="panel wide-panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>已配置模型</h2>
+                        </div>
+                        <button type="button" id="open-add-eval-model" class="primary-button">添加模型</button>
+                    </div>
+                    <div id="eval-model-list" class="table-list empty-state">暂无模型。</div>
+                </section>
+            </div>
+
+            <div id="model-eval-tab-banks" class="model-eval-tab-panel hidden">
+                <section class="panel wide-panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>题库列表</h2>
+                        </div>
+                        <button type="button" id="open-add-question-bank" class="primary-button">添加题库</button>
+                    </div>
+                    <div id="question-bank-list" class="table-list empty-state">暂无题库。</div>
+                </section>
+            </div>
+
+            <div id="model-eval-tab-tasks" class="model-eval-tab-panel hidden">
+                <section class="panel wide-panel" id="model-eval-task-list-panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>评测任务</h2>
+                        </div>
+                        <button type="button" id="open-create-model-eval-task" class="primary-button">创建评测任务</button>
+                    </div>
+                    <div id="model-eval-task-list" class="table-list empty-state">暂无评测任务。</div>
+                </section>
+                <section class="panel wide-panel hidden" id="model-eval-task-detail-panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>任务详情 <span id="model-eval-detail-status" class="status-pill neutral">未加载</span></h2>
+                        </div>
+                        <button type="button" id="back-model-eval-tasks" class="ghost-button">返回任务列表</button>
+                    </div>
+                    <div id="model-eval-task-detail" class="task-detail-view"></div>
+                </section>
+            </div>
+        </section>
+
       </main>
     </div>
 
 <div id="toast" class="toast" hidden></div>
+<div id="eval-model-modal" class="modal-overlay" hidden>
+    <div class="modal-panel">
+        <div class="panel-header">
+            <h2>添加模型</h2>
+            <button type="button" class="ghost-button" data-close-modal="eval-model-modal">关闭</button>
+        </div>
+        <form id="eval-model-form" class="stack-form">
+            <label>
+                <span>模型名称</span>
+                <input name="name" type="text" required>
+            </label>
+            <label>
+                <span>接口地址</span>
+                <input name="endpoint" type="url" placeholder="https://your-host/v1" required>
+            </label>
+            <label>
+                <span>模型 ID</span>
+                <input name="model_id" type="text" required>
+            </label>
+            <label>
+                <span>API Key</span>
+                <input name="api_key" type="password">
+            </label>
+            <div class="form-actions">
+                <button type="submit" class="primary-button">确认添加</button>
+            </div>
+        </form>
+    </div>
+</div>
+<div id="question-bank-modal" class="modal-overlay" hidden>
+    <div class="modal-panel large-modal">
+        <div class="panel-header">
+            <h2>添加题库</h2>
+            <button type="button" class="ghost-button" data-close-modal="question-bank-modal">关闭</button>
+        </div>
+        <form id="question-bank-form" class="stack-form">
+            <label>
+                <span>题库名称</span>
+                <input name="name" type="text" required>
+            </label>
+            <div class="subtle-box">仅可选择单选题、多选题和判断题。</div>
+            <div class="question-bank-filter-bar">
+                <button type="button" class="tab-button active" data-question-bank-filter="all">全部</button>
+                <button type="button" class="tab-button" data-question-bank-filter="single_choice">单选题</button>
+                <button type="button" class="tab-button" data-question-bank-filter="multiple_choice">多选题</button>
+                <button type="button" class="tab-button" data-question-bank-filter="true_false">判断题</button>
+            </div>
+            <div id="question-bank-question-list" class="table-list compact-list empty-state">暂无可选题目。</div>
+            <div id="question-bank-pagination" class="pagination-bar"></div>
+            <div class="form-actions">
+                <button type="submit" class="primary-button">确认添加</button>
+            </div>
+        </form>
+    </div>
+</div>
+<div id="model-eval-task-modal" class="modal-overlay" hidden>
+    <div class="modal-panel">
+        <div class="panel-header">
+            <h2>创建评测任务</h2>
+            <button type="button" class="ghost-button" data-close-modal="model-eval-task-modal">关闭</button>
+        </div>
+        <form id="model-eval-task-form" class="stack-form">
+            <label>
+                <span>评测模型</span>
+                <select name="model_id" id="model-eval-model-select" required></select>
+            </label>
+            <label>
+                <span>题库</span>
+                <select name="bank_id" id="model-eval-bank-select" required></select>
+            </label>
+            <div class="form-actions">
+                <button type="submit" class="primary-button">创建</button>
+            </div>
+        </form>
+    </div>
+</div>
 <div id="auth-overlay" class="auth-overlay" hidden>
     <div class="auth-panel">
         <h2>输入网页密码</h2>

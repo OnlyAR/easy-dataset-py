@@ -2,11 +2,20 @@ const state = {
   autoRefreshTimer: null,
   selectedFileIds: new Set(),
   selectedChunkIds: new Set(),
+  chunkPage: 1,
   expandedChunkId: null,
   selectedQuestionIds: new Set(),
   selectedEvalIds: new Set(),
   evalFilterType: "all",
   evalDatasets: [],
+  evalModels: [],
+  questionBanks: [],
+  modelEvalTasks: [],
+  questionBankSelectedEvalIds: new Set(),
+  questionBankFilterType: "all",
+  questionBankPage: 1,
+  activeModelEvalTab: "models",
+  activeModelEvalTaskId: null,
   datasets: [],
   configData: null,
 };
@@ -340,11 +349,21 @@ function renderChunks(items) {
   if (state.expandedChunkId !== null && !availableIds.has(state.expandedChunkId)) {
     state.expandedChunkId = null;
   }
+  const pageSize = 10;
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  if (state.chunkPage > totalPages) {
+    state.chunkPage = totalPages;
+  }
+  if (state.chunkPage < 1) {
+    state.chunkPage = 1;
+  }
+  const startIndex = (state.chunkPage - 1) * pageSize;
+  const pageItems = items.slice(startIndex, startIndex + pageSize);
   updateSelectionCount("chunk-list-count", state.selectedChunkIds.size, items.length);
 
   renderSimpleRows(
     "#chunk-list",
-    items,
+    pageItems,
     (item) => {
       const preview = getChunkPreview(item.content);
       const expanded = state.expandedChunkId === item.id;
@@ -384,6 +403,7 @@ function renderChunks(items) {
     },
     "暂无分块。",
   );
+  renderChunkPagination(items.length, totalPages, pageSize, items);
 
   eachNode(document.querySelectorAll("[data-chunk-id]"), function(checkbox) {
     checkbox.addEventListener("change", () => {
@@ -394,6 +414,7 @@ function renderChunks(items) {
         state.selectedChunkIds.delete(chunkId);
       }
       updateSelectionCount("chunk-list-count", state.selectedChunkIds.size, items.length);
+      renderChunkPagination(items.length, totalPages, pageSize, items);
     });
   });
 
@@ -408,6 +429,72 @@ function renderChunks(items) {
       renderChunks(items);
     });
   });
+}
+
+function renderChunkPagination(totalItems, totalPages, pageSize, allItems) {
+  const container = $("#chunk-pagination");
+  if (!container) {
+    return;
+  }
+  if (!totalItems) {
+    container.innerHTML = "";
+    return;
+  }
+  const startItem = (state.chunkPage - 1) * pageSize + 1;
+  const endItem = Math.min(totalItems, state.chunkPage * pageSize);
+  container.innerHTML = `
+    <span class="pagination-summary">第 ${escapeHtml(startItem)}-${escapeHtml(endItem)} 条，共 ${escapeHtml(totalItems)} 条；已选 ${escapeHtml(state.selectedChunkIds.size)} 个分块</span>
+    <div class="pagination-actions">
+      <button type="button" class="ghost-button row-action-button" data-chunk-page="prev" ${state.chunkPage <= 1 ? "disabled" : ""}>上一页</button>
+      <span class="meta-chip">${escapeHtml(state.chunkPage)} / ${escapeHtml(totalPages)}</span>
+      <label class="pagination-jump">
+        <span>跳至</span>
+        <input type="number" min="1" max="${escapeHtml(totalPages)}" value="${escapeHtml(state.chunkPage)}" data-chunk-page-input>
+      </label>
+      <button type="button" class="ghost-button row-action-button" data-chunk-page-jump>跳转</button>
+      <button type="button" class="ghost-button row-action-button" data-chunk-page="next" ${state.chunkPage >= totalPages ? "disabled" : ""}>下一页</button>
+    </div>
+  `;
+
+  eachNode(container.querySelectorAll("[data-chunk-page]"), function(button) {
+    button.addEventListener("click", function() {
+      if (button.disabled) {
+        return;
+      }
+      const direction = button.getAttribute("data-chunk-page");
+      state.chunkPage += direction === "next" ? 1 : -1;
+      renderChunks(allItems);
+    });
+  });
+
+  const jumpInput = container.querySelector("[data-chunk-page-input]");
+  const jumpButton = container.querySelector("[data-chunk-page-jump]");
+  const jumpToPage = function() {
+    const targetPage = Number(jumpInput ? jumpInput.value : "");
+    if (!Number.isInteger(targetPage) || targetPage < 1 || targetPage > totalPages) {
+      showToast("页码超出范围，请输入 1 到 " + totalPages + " 之间的整数。", true);
+      if (jumpInput) {
+        jumpInput.value = String(state.chunkPage);
+      }
+      return;
+    }
+    if (targetPage === state.chunkPage) {
+      return;
+    }
+    state.chunkPage = targetPage;
+    renderChunks(allItems);
+  };
+  if (jumpButton) {
+    jumpButton.addEventListener("click", jumpToPage);
+  }
+  if (jumpInput) {
+    jumpInput.addEventListener("keydown", function(event) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        jumpToPage();
+      }
+    });
+  }
 }
 
 function renderQa(questions, datasets) {
@@ -540,6 +627,397 @@ function getFilteredEvalDatasets() {
   });
 }
 
+function objectiveEvalItems(items) {
+  return items.filter(function(item) {
+    return ["single_choice", "multiple_choice", "true_false"].indexOf(item.question_type) !== -1;
+  });
+}
+
+function renderEvalModels(items) {
+  state.evalModels = items;
+  renderSimpleRows(
+    "#eval-model-list",
+    items,
+    (item) => `
+      <article class="table-row">
+        <header>
+          <div class="task-title-line">
+            <h3>${escapeHtml(item.name)}</h3>
+            <span class="meta-chip">模型 ID ${escapeHtml(item.model_id)}</span>
+            <span class="meta-chip">${item.api_key_set ? "已配置 Key" : "未配置 Key"}</span>
+          </div>
+          <button type="button" class="danger-button row-action-button" data-delete-eval-model-id="${escapeHtml(item.id)}">删除</button>
+        </header>
+        <p><strong>接口地址：</strong>${escapeHtml(item.endpoint)}</p>
+      </article>
+    `,
+    "暂无模型。",
+  );
+
+  eachNode(document.querySelectorAll("[data-delete-eval-model-id]"), function(button) {
+    button.addEventListener("click", function() {
+      const modelId = Number(button.getAttribute("data-delete-eval-model-id"));
+      const model = state.evalModels.find(function(item) { return item.id === modelId; });
+      const label = model ? model.name : "该模型";
+      if (!window.confirm("是否删除模型 " + label + "？")) {
+        return;
+      }
+      requestJson(withProject(`/api/model-eval/models/${modelId}/delete`), {
+        method: "POST",
+      }).then(function() {
+        showToast("模型已删除");
+        return loadModelEval();
+      }).catch(function(error) {
+        showToast(error.message, true);
+      });
+    });
+  });
+}
+
+function renderQuestionBanks(items) {
+  state.questionBanks = items;
+  renderSimpleRows(
+    "#question-bank-list",
+    items,
+    (item) => {
+      const summary = item.summary || {};
+      return `
+        <article class="table-row">
+          <header>
+            <div class="task-title-line">
+              <h3>${escapeHtml(item.name)}</h3>
+              <span class="meta-chip">总题数 ${escapeHtml(summary.total || 0)}</span>
+            </div>
+            <button type="button" class="danger-button row-action-button" data-delete-question-bank-id="${escapeHtml(item.id)}">删除</button>
+          </header>
+          <div class="row-meta">
+            <span class="meta-chip">单选 ${escapeHtml(summary.single_choice || 0)}</span>
+            <span class="meta-chip">多选 ${escapeHtml(summary.multiple_choice || 0)}</span>
+            <span class="meta-chip">判断 ${escapeHtml(summary.true_false || 0)}</span>
+          </div>
+        </article>
+      `;
+    },
+    "暂无题库。",
+  );
+
+  eachNode(document.querySelectorAll("[data-delete-question-bank-id]"), function(button) {
+    button.addEventListener("click", function() {
+      const bankId = Number(button.getAttribute("data-delete-question-bank-id"));
+      const bank = state.questionBanks.find(function(item) { return item.id === bankId; });
+      const label = bank ? bank.name : "该题库";
+      if (!window.confirm("是否删除题库 " + label + "？")) {
+        return;
+      }
+      requestJson(withProject(`/api/model-eval/question-banks/${bankId}/delete`), {
+        method: "POST",
+      }).then(function() {
+        showToast("题库已删除");
+        return loadModelEval();
+      }).catch(function(error) {
+        showToast(error.message, true);
+      });
+    });
+  });
+}
+
+function renderQuestionBankPicker(items) {
+  const objectiveItems = objectiveEvalItems(items);
+  const availableIds = new Set(objectiveItems.map((item) => item.id));
+  state.questionBankSelectedEvalIds = filterSelectedIds(state.questionBankSelectedEvalIds, availableIds);
+  const filteredItems = state.questionBankFilterType === "all"
+    ? objectiveItems
+    : objectiveItems.filter(function(item) { return item.question_type === state.questionBankFilterType; });
+  const pageSize = 10;
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
+  if (state.questionBankPage > totalPages) {
+    state.questionBankPage = totalPages;
+  }
+  if (state.questionBankPage < 1) {
+    state.questionBankPage = 1;
+  }
+  const startIndex = (state.questionBankPage - 1) * pageSize;
+  const pageItems = filteredItems.slice(startIndex, startIndex + pageSize);
+
+  eachNode(document.querySelectorAll("[data-question-bank-filter]"), function(button) {
+    button.classList.toggle("active", button.getAttribute("data-question-bank-filter") === state.questionBankFilterType);
+  });
+
+  renderSimpleRows(
+    "#question-bank-question-list",
+    pageItems,
+    (item) => {
+      const options = Array.isArray(item.options) ? item.options : [];
+      const correctAnswer = Array.isArray(item.correct_answer) ? item.correct_answer.join(", ") : item.correct_answer;
+      return `
+        <article class="table-row file-row compact-row">
+          <div class="file-checkbox">
+            <input
+              type="checkbox"
+              data-bank-eval-id="${escapeHtml(item.id)}"
+              ${state.questionBankSelectedEvalIds.has(item.id) ? "checked" : ""}
+            >
+          </div>
+          <div class="file-content">
+            <header>
+              <div class="task-title-line">
+                <h3>${escapeHtml(evalQuestionTypeLabel(item.question_type))} #${escapeHtml(item.id)}</h3>
+                <span class="meta-chip">分块 ${escapeHtml(item.chunk_id)}</span>
+              </div>
+            </header>
+            <p><strong>题目：</strong>${escapeHtml(item.question)}</p>
+            ${options.length ? `<p><strong>选项：</strong>${options.map((option, index) => `${String.fromCharCode(65 + index)}. ${escapeHtml(option)}`).join(" / ")}</p>` : ""}
+            <p><strong>标准答案：</strong>${escapeHtml(correctAnswer)}</p>
+          </div>
+        </article>
+      `;
+    },
+    "暂无可选题目。",
+  );
+  renderQuestionBankPagination(filteredItems.length, totalPages, pageSize);
+
+  eachNode(document.querySelectorAll("[data-bank-eval-id]"), function(checkbox) {
+    checkbox.addEventListener("change", function() {
+      const itemId = Number(checkbox.getAttribute("data-bank-eval-id"));
+      if (checkbox.checked) {
+        state.questionBankSelectedEvalIds.add(itemId);
+      } else {
+        state.questionBankSelectedEvalIds.delete(itemId);
+      }
+      renderQuestionBankPicker(state.evalDatasets);
+    });
+  });
+}
+
+function renderQuestionBankPagination(totalItems, totalPages, pageSize) {
+  const container = $("#question-bank-pagination");
+  if (!container) {
+    return;
+  }
+  if (!totalItems) {
+    container.innerHTML = "";
+    return;
+  }
+  const startItem = (state.questionBankPage - 1) * pageSize + 1;
+  const endItem = Math.min(totalItems, state.questionBankPage * pageSize);
+  container.innerHTML = `
+    <span class="pagination-summary">第 ${escapeHtml(startItem)}-${escapeHtml(endItem)} 条，共 ${escapeHtml(totalItems)} 条；已选 ${escapeHtml(state.questionBankSelectedEvalIds.size)} 题</span>
+    <div class="pagination-actions">
+      <button type="button" class="ghost-button row-action-button" data-question-bank-page="prev" ${state.questionBankPage <= 1 ? "disabled" : ""}>上一页</button>
+      <span class="meta-chip">${escapeHtml(state.questionBankPage)} / ${escapeHtml(totalPages)}</span>
+      <label class="pagination-jump">
+        <span>跳至</span>
+        <input type="number" min="1" max="${escapeHtml(totalPages)}" value="${escapeHtml(state.questionBankPage)}" data-question-bank-page-input>
+      </label>
+      <button type="button" class="ghost-button row-action-button" data-question-bank-page-jump>跳转</button>
+      <button type="button" class="ghost-button row-action-button" data-question-bank-page="next" ${state.questionBankPage >= totalPages ? "disabled" : ""}>下一页</button>
+    </div>
+  `;
+
+  eachNode(container.querySelectorAll("[data-question-bank-page]"), function(button) {
+    button.addEventListener("click", function() {
+      if (button.disabled) {
+        return;
+      }
+      const direction = button.getAttribute("data-question-bank-page");
+      state.questionBankPage += direction === "next" ? 1 : -1;
+      renderQuestionBankPicker(state.evalDatasets);
+    });
+  });
+
+  const jumpInput = container.querySelector("[data-question-bank-page-input]");
+  const jumpButton = container.querySelector("[data-question-bank-page-jump]");
+  const jumpToPage = function() {
+    const targetPage = Number(jumpInput ? jumpInput.value : "");
+    if (!Number.isInteger(targetPage) || targetPage < 1 || targetPage > totalPages) {
+      showToast("页码超出范围，请输入 1 到 " + totalPages + " 之间的整数。", true);
+      if (jumpInput) {
+        jumpInput.value = String(state.questionBankPage);
+      }
+      return;
+    }
+    if (targetPage === state.questionBankPage) {
+      return;
+    }
+    state.questionBankPage = targetPage;
+    renderQuestionBankPicker(state.evalDatasets);
+  };
+  if (jumpButton) {
+    jumpButton.addEventListener("click", jumpToPage);
+  }
+  if (jumpInput) {
+    jumpInput.addEventListener("keydown", function(event) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        jumpToPage();
+      }
+    });
+  }
+}
+
+function renderModelEvalTasks(items) {
+  state.modelEvalTasks = items;
+  renderSimpleRows(
+    "#model-eval-task-list",
+    items,
+    (item) => `
+      <article class="table-row clickable-row" data-model-eval-task-id="${escapeHtml(item.id)}">
+        <header>
+          <div class="task-title-line">
+            <h3>评测任务 #${escapeHtml(item.id)}</h3>
+            <span class="status-pill ${statusClass(item.status)}">${escapeHtml(statusLabel(item.status))}</span>
+            <span class="meta-chip">进度 ${escapeHtml(item.progress_current)}/${escapeHtml(item.progress_total)}</span>
+            ${item.score == null ? "" : `<span class="meta-chip meta-chip-success">得分 ${escapeHtml(item.score)}</span>`}
+          </div>
+        </header>
+        <p><strong>模型：</strong>${escapeHtml(item.model_name || "未知")} <strong>题库：</strong>${escapeHtml(item.bank_name || "未知")}</p>
+        ${
+          item.total_questions
+            ? `<p><strong>正确：</strong>${escapeHtml(item.correct_questions || 0)} / ${escapeHtml(item.total_questions)}</p>`
+            : ""
+        }
+        ${item.error ? `<p class="form-hint error">${escapeHtml(item.error)}</p>` : ""}
+      </article>
+    `,
+    "暂无评测任务。",
+  );
+
+  eachNode(document.querySelectorAll("[data-model-eval-task-id]"), function(row) {
+    row.addEventListener("click", function() {
+      const taskId = Number(row.getAttribute("data-model-eval-task-id"));
+      openModelEvalTaskDetail(taskId).catch(function(error) { showToast(error.message, true); });
+    });
+  });
+}
+
+function renderModelEvalTaskDetail(payload) {
+  const data = payload || {};
+  const status = $("#model-eval-detail-status");
+  const container = $("#model-eval-task-detail");
+  if (!container) {
+    return;
+  }
+  if (status) {
+    status.textContent = statusLabel(data.status);
+    status.className = "status-pill " + statusClass(data.status);
+  }
+  const byType = data.by_type || {};
+  const typeRows = ["single_choice", "multiple_choice", "true_false"].map(function(questionType) {
+    const item = byType[questionType] || { total: 0, correct: 0 };
+    return `
+      <article class="metric-card">
+        <strong>${escapeHtml(item.correct || 0)}/${escapeHtml(item.total || 0)}</strong>
+        <span>${escapeHtml(evalQuestionTypeLabel(questionType))}</span>
+      </article>
+    `;
+  }).join("");
+  const itemRows = (data.items || []).map(function(item) {
+    const question = item.question || {};
+    const options = Array.isArray(question.options) ? question.options : [];
+    const correctAnswer = Array.isArray(question.correct_answer) ? question.correct_answer.join(", ") : question.correct_answer;
+    return `
+      <article class="table-row">
+        <header>
+          <div class="task-title-line">
+            <h3>${escapeHtml(evalQuestionTypeLabel(question.question_type))} #${escapeHtml(question.id)}</h3>
+            <span class="status-pill ${item.is_correct ? "success" : "danger"}">${item.is_correct ? "正确" : "错误"}</span>
+            <span class="meta-chip">得分 ${escapeHtml(item.score)}</span>
+          </div>
+        </header>
+        <p><strong>题目：</strong>${escapeHtml(question.question)}</p>
+        ${options.length ? `<p><strong>选项：</strong>${options.map((option, index) => `${String.fromCharCode(65 + index)}. ${escapeHtml(option)}`).join(" / ")}</p>` : ""}
+        <p><strong>模型回答：</strong>${escapeHtml(item.model_answer || item.error_message || "暂无")}</p>
+        <p><strong>标准答案：</strong>${escapeHtml(correctAnswer)}</p>
+      </article>
+    `;
+  }).join("");
+
+  container.innerHTML = `
+    <section class="detail-summary">
+      <div class="score-block">
+        <strong>${escapeHtml(data.score == null ? 0 : data.score)}</strong>
+        <span>总分 / 100</span>
+      </div>
+      <div class="metric-grid detail-metrics">
+        <article class="metric-card">
+          <strong>${escapeHtml(data.total_questions || 0)}</strong>
+          <span>总题数</span>
+        </article>
+        <article class="metric-card">
+          <strong>${escapeHtml(data.correct_questions || 0)}</strong>
+          <span>正确题数</span>
+        </article>
+        ${typeRows}
+      </div>
+    </section>
+    <div class="subtle-box">模型：${escapeHtml(data.model_name || "未知")}；题库：${escapeHtml(data.bank_name || "未知")}</div>
+    <div class="table-list">${itemRows || "<div class=\"empty-state\">暂无结果。</div>"}</div>
+  `;
+}
+
+function setModelEvalTab(tabName) {
+  state.activeModelEvalTab = tabName;
+  eachNode(document.querySelectorAll("[data-model-eval-tab]"), function(button) {
+    button.classList.toggle("active", button.getAttribute("data-model-eval-tab") === tabName);
+  });
+  eachNode(document.querySelectorAll(".model-eval-tab-panel"), function(panel) {
+    panel.classList.add("hidden");
+  });
+  const panel = $("#model-eval-tab-" + tabName);
+  if (panel) {
+    panel.classList.remove("hidden");
+  }
+}
+
+function openModal(id) {
+  const modal = $("#" + id);
+  if (modal) {
+    modal.hidden = false;
+  }
+}
+
+function closeModal(id) {
+  const modal = $("#" + id);
+  if (modal) {
+    modal.hidden = true;
+  }
+}
+
+async function openModelEvalTaskDetail(taskId) {
+  state.activeModelEvalTaskId = taskId;
+  const listPanel = $("#model-eval-task-list-panel");
+  const detailPanel = $("#model-eval-task-detail-panel");
+  if (listPanel) { listPanel.classList.add("hidden"); }
+  if (detailPanel) { detailPanel.classList.remove("hidden"); }
+  const payload = await requestJson(withProject(`/api/model-eval/tasks/${taskId}`));
+  renderModelEvalTaskDetail(payload.data || {});
+}
+
+function closeModelEvalTaskDetail() {
+  state.activeModelEvalTaskId = null;
+  const listPanel = $("#model-eval-task-list-panel");
+  const detailPanel = $("#model-eval-task-detail-panel");
+  if (listPanel) { listPanel.classList.remove("hidden"); }
+  if (detailPanel) { detailPanel.classList.add("hidden"); }
+}
+
+async function loadModelEval() {
+  const [modelsPayload, banksPayload, tasksPayload, evalPayload] = await Promise.all([
+    requestJson(withProject("/api/model-eval/models")),
+    requestJson(withProject("/api/model-eval/question-banks")),
+    requestJson(withProject("/api/model-eval/tasks")),
+    requestJson(withProject("/api/eval-datasets")),
+  ]);
+  renderEvalModels(modelsPayload.data || []);
+  renderQuestionBanks(banksPayload.data || []);
+  renderModelEvalTasks(tasksPayload.data || []);
+  state.evalDatasets = evalPayload.data || [];
+  renderQuestionBankPicker(state.evalDatasets);
+  if (state.activeModelEvalTaskId) {
+    await openModelEvalTaskDetail(state.activeModelEvalTaskId);
+  }
+}
+
 async function loadProject() {
   const payload = await requestJson(withProject("/api/project"));
   renderProject(payload);
@@ -587,6 +1065,7 @@ async function loadCurrentSection() {
     chunks: () => Promise.all([loadChunks()]),
     qa: () => Promise.all([loadQuestions()]),
     evals: () => Promise.all([loadEvalDatasets()]),
+    "model-eval": () => Promise.all([loadModelEval()]),
   };
 
   const loader = loaders[section];
@@ -858,6 +1337,63 @@ function initialize() {
     });
   }); }
 
+  eachNode(document.querySelectorAll("[data-model-eval-tab]"), function(button) {
+    button.addEventListener("click", function() {
+      setModelEvalTab(button.getAttribute("data-model-eval-tab") || "models");
+    });
+  });
+
+  eachNode(document.querySelectorAll("[data-close-modal]"), function(button) {
+    button.addEventListener("click", function() {
+      closeModal(button.getAttribute("data-close-modal"));
+    });
+  });
+
+  eachNode(document.querySelectorAll("[data-question-bank-filter]"), function(button) {
+    button.addEventListener("click", function() {
+      state.questionBankFilterType = button.getAttribute("data-question-bank-filter") || "all";
+      state.questionBankPage = 1;
+      renderQuestionBankPicker(state.evalDatasets);
+    });
+  });
+
+  el = $("#open-add-eval-model");
+  if (el) { el.addEventListener("click", function() {
+    openModal("eval-model-modal");
+  }); }
+
+  el = $("#open-add-question-bank");
+  if (el) { el.addEventListener("click", function() {
+    state.questionBankSelectedEvalIds.clear();
+    state.questionBankFilterType = "all";
+    state.questionBankPage = 1;
+    renderQuestionBankPicker(state.evalDatasets);
+    openModal("question-bank-modal");
+  }); }
+
+  el = $("#open-create-model-eval-task");
+  if (el) { el.addEventListener("click", function() {
+    const modelSelect = $("#model-eval-model-select");
+    const bankSelect = $("#model-eval-bank-select");
+    if (modelSelect) {
+      modelSelect.innerHTML = state.evalModels.map(function(item) {
+        return `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)} · ${escapeHtml(item.model_id)}</option>`;
+      }).join("");
+    }
+    if (bankSelect) {
+      bankSelect.innerHTML = state.questionBanks.map(function(item) {
+        const summary = item.summary || {};
+        return `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)} · ${escapeHtml(summary.total || 0)}题</option>`;
+      }).join("");
+    }
+    openModal("model-eval-task-modal");
+  }); }
+
+  el = $("#back-model-eval-tasks");
+  if (el) { el.addEventListener("click", function() {
+    closeModelEvalTaskDetail();
+  }); }
+
   bindForm("#config-form", function(formData) {
     var payload = {
       endpoint: String(formData.get("endpoint") || ""),
@@ -955,10 +1491,69 @@ function initialize() {
     });
   });
 
+  bindForm("#eval-model-form", function(formData) {
+    return requestJson(withProject("/api/model-eval/models"), {
+      method: "POST",
+      body: JSON.stringify({
+        name: String(formData.get("name") || ""),
+        endpoint: String(formData.get("endpoint") || ""),
+        model_id: String(formData.get("model_id") || ""),
+        api_key: String(formData.get("api_key") || ""),
+      }),
+    }).then(function() {
+      closeModal("eval-model-modal");
+      var form = $("#eval-model-form");
+      if (form) { form.reset(); }
+      showToast("模型已添加");
+    });
+  });
+
+  bindForm("#question-bank-form", function(formData) {
+    if (!state.questionBankSelectedEvalIds.size) {
+      return Promise.reject(new Error("请至少选择一道题。"));
+    }
+    return requestJson(withProject("/api/model-eval/question-banks"), {
+      method: "POST",
+      body: JSON.stringify({
+        name: String(formData.get("name") || ""),
+        eval_dataset_ids: setToArray(state.questionBankSelectedEvalIds),
+      }),
+    }).then(function() {
+      state.questionBankSelectedEvalIds.clear();
+      closeModal("question-bank-modal");
+      var form = $("#question-bank-form");
+      if (form) { form.reset(); }
+      showToast("题库已添加");
+    });
+  });
+
+  bindForm("#model-eval-task-form", function(formData) {
+    if (!state.evalModels.length) {
+      return Promise.reject(new Error("请先配置评测模型。"));
+    }
+    if (!state.questionBanks.length) {
+      return Promise.reject(new Error("请先配置题库。"));
+    }
+    return requestJson(withProject("/api/model-eval/tasks"), {
+      method: "POST",
+      body: JSON.stringify({
+        model_id: Number(formData.get("model_id")),
+        bank_id: Number(formData.get("bank_id")),
+      }),
+    }).then(function() {
+      closeModal("model-eval-task-modal");
+      showToast("已创建模型评测任务");
+    });
+  });
+
   loadCurrentSection().catch(function(error) { showToast(error.message, true); });
   state.autoRefreshTimer = window.setInterval(function() {
     if (document.body.dataset.consoleSection === "evals") {
       loadEvalDatasets().catch(function() {});
+      return;
+    }
+    if (document.body.dataset.consoleSection === "model-eval") {
+      loadModelEval().catch(function() {});
       return;
     }
     if (document.body.dataset.consoleSection === "tasks" || document.body.dataset.consoleSection === "overview") {

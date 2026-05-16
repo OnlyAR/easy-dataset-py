@@ -55,6 +55,20 @@ class ModelConfigRecord:
 
 
 @dataclass(slots=True)
+class EvalModelRecord:
+    id: int
+    name: str
+    endpoint: str
+    model_id: str
+    api_key: str
+    created_at: str
+
+    @property
+    def is_complete(self) -> bool:
+        return bool(self.endpoint and self.model_id)
+
+
+@dataclass(slots=True)
 class QuestionRecord:
     id: int
     chunk_id: int
@@ -82,6 +96,34 @@ class EvalDatasetRecord:
     correct_answer: str
     tags: str
     note: str
+    created_at: str
+
+
+@dataclass(slots=True)
+class EvalQuestionBankRecord:
+    id: int
+    name: str
+    created_at: str
+
+
+@dataclass(slots=True)
+class EvalQuestionBankItemRecord:
+    bank_id: int
+    eval_dataset_id: int
+
+
+@dataclass(slots=True)
+class ModelEvalResultRecord:
+    id: int
+    task_id: int
+    eval_dataset_id: int
+    model_answer: str
+    score: float
+    is_correct: bool
+    judge_response: str
+    duration_ms: int
+    status: str
+    error_message: str
     created_at: str
 
 
@@ -232,6 +274,40 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
     )
     connection.execute(
         """
+        CREATE TABLE IF NOT EXISTS eval_models
+        (
+            id
+            INTEGER
+            PRIMARY
+            KEY
+            AUTOINCREMENT,
+            name
+            TEXT
+            NOT
+            NULL,
+            endpoint
+            TEXT
+            NOT
+            NULL,
+            model_id
+            TEXT
+            NOT
+            NULL,
+            api_key
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            '',
+            created_at
+            TEXT
+            NOT
+            NULL
+        )
+        """
+    )
+    connection.execute(
+        """
         CREATE TABLE IF NOT EXISTS questions
         (
             id
@@ -357,6 +433,150 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
         (
             chunk_id
         ) REFERENCES chunks
+        (
+            id
+        ) ON DELETE CASCADE
+            )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS eval_question_banks
+        (
+            id
+            INTEGER
+            PRIMARY
+            KEY
+            AUTOINCREMENT,
+            name
+            TEXT
+            NOT
+            NULL,
+            created_at
+            TEXT
+            NOT
+            NULL
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS eval_question_bank_items
+        (
+            bank_id
+            INTEGER
+            NOT
+            NULL,
+            eval_dataset_id
+            INTEGER
+            NOT
+            NULL,
+            PRIMARY
+            KEY
+        (
+            bank_id,
+            eval_dataset_id
+        ),
+            FOREIGN
+            KEY
+        (
+            bank_id
+        ) REFERENCES eval_question_banks
+        (
+            id
+        ) ON DELETE CASCADE,
+            FOREIGN
+            KEY
+        (
+            eval_dataset_id
+        ) REFERENCES eval_datasets
+        (
+            id
+        ) ON DELETE CASCADE
+            )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS model_eval_results
+        (
+            id
+            INTEGER
+            PRIMARY
+            KEY
+            AUTOINCREMENT,
+            task_id
+            INTEGER
+            NOT
+            NULL,
+            eval_dataset_id
+            INTEGER
+            NOT
+            NULL,
+            model_answer
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            '',
+            score
+            REAL
+            NOT
+            NULL
+            DEFAULT
+            0,
+            is_correct
+            INTEGER
+            NOT
+            NULL
+            DEFAULT
+            0,
+            judge_response
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            '',
+            duration_ms
+            INTEGER
+            NOT
+            NULL
+            DEFAULT
+            0,
+            status
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            'success',
+            error_message
+            TEXT
+            NOT
+            NULL
+            DEFAULT
+            '',
+            created_at
+            TEXT
+            NOT
+            NULL,
+            UNIQUE
+        (
+            task_id,
+            eval_dataset_id
+        ),
+            FOREIGN
+            KEY
+        (
+            task_id
+        ) REFERENCES tasks
+        (
+            id
+        ) ON DELETE CASCADE,
+            FOREIGN
+            KEY
+        (
+            eval_dataset_id
+        ) REFERENCES eval_datasets
         (
             id
         ) ON DELETE CASCADE
@@ -623,6 +843,24 @@ def delete_imported_files(project: ProjectInfo, file_ids: list[int]) -> int:
         if chunk_ids:
             chunk_placeholders = ", ".join("?" for _ in chunk_ids)
             connection.execute(
+                f"""
+                DELETE FROM eval_question_bank_items
+                WHERE eval_dataset_id IN (
+                    SELECT id FROM eval_datasets WHERE chunk_id IN ({chunk_placeholders})
+                )
+                """,
+                chunk_ids,
+            )
+            connection.execute(
+                f"""
+                DELETE FROM model_eval_results
+                WHERE eval_dataset_id IN (
+                    SELECT id FROM eval_datasets WHERE chunk_id IN ({chunk_placeholders})
+                )
+                """,
+                chunk_ids,
+            )
+            connection.execute(
                 f"DELETE FROM eval_datasets WHERE chunk_id IN ({chunk_placeholders})",
                 chunk_ids,
             )
@@ -667,6 +905,24 @@ def replace_chunks(project: ProjectInfo, file_id: int, strategy: str, chunks: li
         existing_chunk_ids = [int(row[0]) for row in existing_chunk_rows]
         if existing_chunk_ids:
             placeholders = ", ".join("?" for _ in existing_chunk_ids)
+            connection.execute(
+                f"""
+                DELETE FROM eval_question_bank_items
+                WHERE eval_dataset_id IN (
+                    SELECT id FROM eval_datasets WHERE chunk_id IN ({placeholders})
+                )
+                """,
+                existing_chunk_ids,
+            )
+            connection.execute(
+                f"""
+                DELETE FROM model_eval_results
+                WHERE eval_dataset_id IN (
+                    SELECT id FROM eval_datasets WHERE chunk_id IN ({placeholders})
+                )
+                """,
+                existing_chunk_ids,
+            )
             connection.execute(
                 f"DELETE FROM eval_datasets WHERE chunk_id IN ({placeholders})",
                 existing_chunk_ids,
@@ -743,6 +999,24 @@ def delete_chunks(project: ProjectInfo, chunk_ids: list[int]) -> int:
 
         matched_ids = [int(row[0]) for row in rows]
         matched_placeholders = ", ".join("?" for _ in matched_ids)
+        connection.execute(
+            f"""
+            DELETE FROM eval_question_bank_items
+            WHERE eval_dataset_id IN (
+                SELECT id FROM eval_datasets WHERE chunk_id IN ({matched_placeholders})
+            )
+            """,
+            matched_ids,
+        )
+        connection.execute(
+            f"""
+            DELETE FROM model_eval_results
+            WHERE eval_dataset_id IN (
+                SELECT id FROM eval_datasets WHERE chunk_id IN ({matched_placeholders})
+            )
+            """,
+            matched_ids,
+        )
         connection.execute(
             f"DELETE FROM eval_datasets WHERE chunk_id IN ({matched_placeholders})",
             matched_ids,
@@ -825,6 +1099,101 @@ def get_model_config(project: ProjectInfo, provider_id: str = "default") -> Mode
         api_key=row[2],
         model_id=row[3],
     )
+
+
+def create_eval_model(project: ProjectInfo, name: str, endpoint: str, model_id: str, api_key: str = "") -> EvalModelRecord:
+    normalized_name = name.strip()
+    normalized_endpoint = endpoint.strip()
+    normalized_model_id = model_id.strip()
+    normalized_api_key = api_key.strip()
+    if not normalized_name:
+        raise ValueError("模型名称不能为空。")
+    if not normalized_endpoint:
+        raise ValueError("接口地址不能为空。")
+    if not normalized_model_id:
+        raise ValueError("模型 ID 不能为空。")
+
+    created_at = _timestamp()
+    with sqlite3.connect(project.database_path) as connection:
+        _ensure_schema(connection)
+        cursor = connection.execute(
+            """
+            INSERT INTO eval_models (name, endpoint, model_id, api_key, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (normalized_name, normalized_endpoint, normalized_model_id, normalized_api_key, created_at),
+        )
+        connection.commit()
+        model_id_value = int(cursor.lastrowid)
+
+    return EvalModelRecord(
+        id=model_id_value,
+        name=normalized_name,
+        endpoint=normalized_endpoint,
+        model_id=normalized_model_id,
+        api_key=normalized_api_key,
+        created_at=created_at,
+    )
+
+
+def get_eval_model(project: ProjectInfo, model_id: int) -> EvalModelRecord | None:
+    with sqlite3.connect(project.database_path) as connection:
+        _ensure_schema(connection)
+        row = connection.execute(
+            """
+            SELECT id, name, endpoint, model_id, api_key, created_at
+            FROM eval_models
+            WHERE id = ?
+            """,
+            (model_id,),
+        ).fetchone()
+
+    if row is None:
+        return None
+
+    return EvalModelRecord(
+        id=row[0],
+        name=row[1],
+        endpoint=row[2],
+        model_id=row[3],
+        api_key=row[4],
+        created_at=row[5],
+    )
+
+
+def list_eval_models(project: ProjectInfo) -> list[EvalModelRecord]:
+    with sqlite3.connect(project.database_path) as connection:
+        _ensure_schema(connection)
+        rows = connection.execute(
+            """
+            SELECT id, name, endpoint, model_id, api_key, created_at
+            FROM eval_models
+            ORDER BY id DESC
+            """
+        ).fetchall()
+
+    return [
+        EvalModelRecord(
+            id=row[0],
+            name=row[1],
+            endpoint=row[2],
+            model_id=row[3],
+            api_key=row[4],
+            created_at=row[5],
+        )
+        for row in rows
+    ]
+
+
+def delete_eval_model(project: ProjectInfo, model_id: int) -> bool:
+    with sqlite3.connect(project.database_path) as connection:
+        _ensure_schema(connection)
+        cursor = connection.execute(
+            "DELETE FROM eval_models WHERE id = ?",
+            (int(model_id),),
+        )
+        connection.commit()
+    return cursor.rowcount > 0
 
 
 def replace_questions_for_chunk(project: ProjectInfo, chunk_id: int, questions: list[str]) -> int:
@@ -985,6 +1354,24 @@ def replace_eval_datasets_for_chunk(project: ProjectInfo, chunk_id: int,
     created_at = _timestamp()
     with sqlite3.connect(project.database_path) as connection:
         _ensure_schema(connection)
+        connection.execute(
+            """
+            DELETE FROM eval_question_bank_items
+            WHERE eval_dataset_id IN (
+                SELECT id FROM eval_datasets WHERE chunk_id = ?
+            )
+            """,
+            (chunk_id,),
+        )
+        connection.execute(
+            """
+            DELETE FROM model_eval_results
+            WHERE eval_dataset_id IN (
+                SELECT id FROM eval_datasets WHERE chunk_id = ?
+            )
+            """,
+            (chunk_id,),
+        )
         connection.execute("DELETE FROM eval_datasets WHERE chunk_id = ?", (chunk_id,))
         rows = []
         for question_index, item in enumerate(eval_questions, start=1):
@@ -1130,9 +1517,333 @@ def delete_eval_datasets(project: ProjectInfo, eval_dataset_ids: list[int]) -> i
             return 0
         matched_ids = [int(row[0]) for row in rows]
         matched_placeholders = ", ".join("?" for _ in matched_ids)
+        connection.execute(
+            f"DELETE FROM eval_question_bank_items WHERE eval_dataset_id IN ({matched_placeholders})",
+            matched_ids,
+        )
+        connection.execute(
+            f"DELETE FROM model_eval_results WHERE eval_dataset_id IN ({matched_placeholders})",
+            matched_ids,
+        )
         connection.execute(f"DELETE FROM eval_datasets WHERE id IN ({matched_placeholders})", matched_ids)
         connection.commit()
     return len(rows)
+
+
+def create_eval_question_bank(project: ProjectInfo, name: str, eval_dataset_ids: list[int]) -> EvalQuestionBankRecord:
+    normalized_name = name.strip()
+    normalized_ids = sorted({int(item_id) for item_id in eval_dataset_ids})
+    if not normalized_name:
+        raise ValueError("题库名称不能为空。")
+    if not normalized_ids:
+        raise ValueError("题库至少需要选择一道题。")
+
+    allowed_types = {"single_choice", "multiple_choice", "true_false"}
+    created_at = _timestamp()
+    with sqlite3.connect(project.database_path) as connection:
+        _ensure_schema(connection)
+        placeholders = ", ".join("?" for _ in normalized_ids)
+        rows = connection.execute(
+            f"""
+            SELECT id, question_type
+            FROM eval_datasets
+            WHERE id IN ({placeholders})
+            """,
+            normalized_ids,
+        ).fetchall()
+        if len(rows) != len(normalized_ids):
+            raise ValueError("题库包含不存在的题目。")
+        unsupported = [row[1] for row in rows if row[1] not in allowed_types]
+        if unsupported:
+            raise ValueError("模型评测题库仅支持单选题、多选题和判断题。")
+
+        cursor = connection.execute(
+            """
+            INSERT INTO eval_question_banks (name, created_at)
+            VALUES (?, ?)
+            """,
+            (normalized_name, created_at),
+        )
+        bank_id = int(cursor.lastrowid)
+        connection.executemany(
+            """
+            INSERT INTO eval_question_bank_items (bank_id, eval_dataset_id)
+            VALUES (?, ?)
+            """,
+            [(bank_id, item_id) for item_id in normalized_ids],
+        )
+        connection.commit()
+
+    return EvalQuestionBankRecord(id=bank_id, name=normalized_name, created_at=created_at)
+
+
+def get_eval_question_bank(project: ProjectInfo, bank_id: int) -> EvalQuestionBankRecord | None:
+    with sqlite3.connect(project.database_path) as connection:
+        _ensure_schema(connection)
+        row = connection.execute(
+            """
+            SELECT id, name, created_at
+            FROM eval_question_banks
+            WHERE id = ?
+            """,
+            (bank_id,),
+        ).fetchone()
+
+    if row is None:
+        return None
+
+    return EvalQuestionBankRecord(id=row[0], name=row[1], created_at=row[2])
+
+
+def list_eval_question_banks(project: ProjectInfo) -> list[EvalQuestionBankRecord]:
+    with sqlite3.connect(project.database_path) as connection:
+        _ensure_schema(connection)
+        rows = connection.execute(
+            """
+            SELECT id, name, created_at
+            FROM eval_question_banks
+            ORDER BY id DESC
+            """
+        ).fetchall()
+
+    return [EvalQuestionBankRecord(id=row[0], name=row[1], created_at=row[2]) for row in rows]
+
+
+def delete_eval_question_bank(project: ProjectInfo, bank_id: int) -> bool:
+    with sqlite3.connect(project.database_path) as connection:
+        _ensure_schema(connection)
+        cursor = connection.execute(
+            "DELETE FROM eval_question_banks WHERE id = ?",
+            (int(bank_id),),
+        )
+        connection.commit()
+    return cursor.rowcount > 0
+
+
+def list_eval_question_bank_items(project: ProjectInfo, bank_id: int) -> list[EvalQuestionBankItemRecord]:
+    with sqlite3.connect(project.database_path) as connection:
+        _ensure_schema(connection)
+        rows = connection.execute(
+            """
+            SELECT bank_id, eval_dataset_id
+            FROM eval_question_bank_items
+            WHERE bank_id = ?
+            ORDER BY eval_dataset_id ASC
+            """,
+            (bank_id,),
+        ).fetchall()
+
+    return [EvalQuestionBankItemRecord(bank_id=row[0], eval_dataset_id=row[1]) for row in rows]
+
+
+def list_eval_datasets_for_bank(project: ProjectInfo, bank_id: int) -> list[EvalDatasetRecord]:
+    with sqlite3.connect(project.database_path) as connection:
+        _ensure_schema(connection)
+        rows = connection.execute(
+            """
+            SELECT d.id,
+                   d.chunk_id,
+                   d.question_index,
+                   d.question_type,
+                   d.question,
+                   d.options,
+                   d.correct_answer,
+                   d.tags,
+                   d.note,
+                   d.created_at
+            FROM eval_datasets d
+            INNER JOIN eval_question_bank_items i ON i.eval_dataset_id = d.id
+            WHERE i.bank_id = ?
+            ORDER BY d.id ASC
+            """,
+            (bank_id,),
+        ).fetchall()
+
+    return [
+        EvalDatasetRecord(
+            id=row[0],
+            chunk_id=row[1],
+            question_index=row[2],
+            question_type=row[3],
+            question=row[4],
+            options=row[5],
+            correct_answer=row[6],
+            tags=row[7],
+            note=row[8],
+            created_at=row[9],
+        )
+        for row in rows
+    ]
+
+
+def summarize_eval_question_bank(project: ProjectInfo, bank_id: int) -> dict[str, int]:
+    summary = {
+        "single_choice": 0,
+        "multiple_choice": 0,
+        "true_false": 0,
+        "total": 0,
+    }
+    with sqlite3.connect(project.database_path) as connection:
+        _ensure_schema(connection)
+        rows = connection.execute(
+            """
+            SELECT d.question_type, COUNT(*)
+            FROM eval_datasets d
+            INNER JOIN eval_question_bank_items i ON i.eval_dataset_id = d.id
+            WHERE i.bank_id = ?
+            GROUP BY d.question_type
+            """,
+            (bank_id,),
+        ).fetchall()
+    for row in rows:
+        question_type = str(row[0])
+        count = int(row[1])
+        summary[question_type] = count
+        summary["total"] += count
+    return summary
+
+
+def save_model_eval_result(
+        project: ProjectInfo,
+        task_id: int,
+        eval_dataset_id: int,
+        *,
+        model_answer: str,
+        score: float,
+        is_correct: bool,
+        judge_response: str = "",
+        duration_ms: int = 0,
+        status: str = "success",
+        error_message: str = "",
+) -> ModelEvalResultRecord:
+    created_at = _timestamp()
+    with sqlite3.connect(project.database_path) as connection:
+        _ensure_schema(connection)
+        connection.execute(
+            """
+            INSERT INTO model_eval_results (
+                task_id,
+                eval_dataset_id,
+                model_answer,
+                score,
+                is_correct,
+                judge_response,
+                duration_ms,
+                status,
+                error_message,
+                created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(task_id, eval_dataset_id) DO UPDATE SET
+                model_answer = excluded.model_answer,
+                score = excluded.score,
+                is_correct = excluded.is_correct,
+                judge_response = excluded.judge_response,
+                duration_ms = excluded.duration_ms,
+                status = excluded.status,
+                error_message = excluded.error_message,
+                created_at = excluded.created_at
+            """,
+            (
+                task_id,
+                eval_dataset_id,
+                model_answer,
+                float(score),
+                1 if is_correct else 0,
+                judge_response,
+                int(duration_ms),
+                status,
+                error_message,
+                created_at,
+            ),
+        )
+        connection.commit()
+
+    result = get_model_eval_result(project, task_id, eval_dataset_id)
+    if result is None:
+        raise ValueError("评测结果保存失败。")
+    return result
+
+
+def get_model_eval_result(project: ProjectInfo, task_id: int, eval_dataset_id: int) -> ModelEvalResultRecord | None:
+    with sqlite3.connect(project.database_path) as connection:
+        _ensure_schema(connection)
+        row = connection.execute(
+            """
+            SELECT id,
+                   task_id,
+                   eval_dataset_id,
+                   model_answer,
+                   score,
+                   is_correct,
+                   judge_response,
+                   duration_ms,
+                   status,
+                   error_message,
+                   created_at
+            FROM model_eval_results
+            WHERE task_id = ? AND eval_dataset_id = ?
+            """,
+            (task_id, eval_dataset_id),
+        ).fetchone()
+
+    if row is None:
+        return None
+
+    return ModelEvalResultRecord(
+        id=row[0],
+        task_id=row[1],
+        eval_dataset_id=row[2],
+        model_answer=row[3],
+        score=float(row[4]),
+        is_correct=bool(row[5]),
+        judge_response=row[6],
+        duration_ms=row[7],
+        status=row[8],
+        error_message=row[9],
+        created_at=row[10],
+    )
+
+
+def list_model_eval_results(project: ProjectInfo, task_id: int) -> list[ModelEvalResultRecord]:
+    with sqlite3.connect(project.database_path) as connection:
+        _ensure_schema(connection)
+        rows = connection.execute(
+            """
+            SELECT id,
+                   task_id,
+                   eval_dataset_id,
+                   model_answer,
+                   score,
+                   is_correct,
+                   judge_response,
+                   duration_ms,
+                   status,
+                   error_message,
+                   created_at
+            FROM model_eval_results
+            WHERE task_id = ?
+            ORDER BY eval_dataset_id ASC
+            """,
+            (task_id,),
+        ).fetchall()
+
+    return [
+        ModelEvalResultRecord(
+            id=row[0],
+            task_id=row[1],
+            eval_dataset_id=row[2],
+            model_answer=row[3],
+            score=float(row[4]),
+            is_correct=bool(row[5]),
+            judge_response=row[6],
+            duration_ms=row[7],
+            status=row[8],
+            error_message=row[9],
+            created_at=row[10],
+        )
+        for row in rows
+    ]
 
 
 def create_task(project: ProjectInfo, task_type: str, payload: dict[str, object]) -> TaskRecord:
