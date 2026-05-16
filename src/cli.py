@@ -31,7 +31,6 @@ try:
         set_model_config,
     )
     from .question_generator import generate_questions_for_chunk
-    from .setup_logger import setup_logger
     from .text_splitter import split_imported_file
     from .web_password import clear_web_password, get_web_password_record, get_password_file, set_web_password
 except ImportError:
@@ -59,7 +58,6 @@ except ImportError:
         set_model_config,
     )
     from src.question_generator import generate_questions_for_chunk
-    from src.setup_logger import setup_logger
     from src.text_splitter import split_imported_file
     from src.web_password import clear_web_password, get_web_password_record, get_password_file, set_web_password
 
@@ -77,7 +75,6 @@ def _resolve_project_dir(project_name: str) -> Path:
 @click.version_option(package_name="easydataset-py")
 def main() -> None:
     """CLI root command."""
-    setup_logger()
 
 
 @main.group(help="查看已生成的问题。")
