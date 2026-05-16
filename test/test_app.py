@@ -6,11 +6,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib import request as urllib_request
+from urllib import error as urllib_error, request as urllib_request
 
 import src.task_runner as task_runner
 from src.app import create_app
-from src.llm_client import ChatMessage, OpenAICompatibleClient
+from src.llm_client import ChatMessage, LlmClientError, OpenAICompatibleClient
 from src.project_store import (
     create_task,
     delete_questions,
@@ -302,6 +302,65 @@ class CreateAppTestCase(unittest.TestCase):
         self.assertEqual(result, "ok")
         self.assertIsNotNone(captured_request)
         self.assertIsNone(captured_request.get_header("Authorization"))
+
+    def test_llm_client_retries_transient_failures(self) -> None:
+        class _FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return b'{"choices":[{"message":{"content":"ok"}}]}'
+
+        attempts = 0
+
+        def fake_urlopen(http_request):
+            nonlocal attempts
+            attempts += 1
+            if attempts < 3:
+                raise urllib_error.URLError("temporary failure")
+            return _FakeResponse()
+
+        config = ModelConfigRecord(
+            provider_id="default",
+            endpoint="https://example.com/v1",
+            api_key="",
+            model_id="demo-model",
+        )
+
+        with patch.object(urllib_request, "urlopen", side_effect=fake_urlopen):
+            with self.assertLogs("src.llm_client", level="WARNING") as captured_logs:
+                result = OpenAICompatibleClient(config).chat([ChatMessage(role="user", content="hello")])
+
+        self.assertEqual(result, "ok")
+        self.assertEqual(attempts, 3)
+        self.assertEqual(len([line for line in captured_logs.output if "WARNING" in line]), 2)
+
+    def test_llm_client_logs_exception_after_retries_are_exhausted(self) -> None:
+        attempts = 0
+
+        def fake_urlopen(http_request):
+            nonlocal attempts
+            attempts += 1
+            raise urllib_error.URLError("temporary failure")
+
+        config = ModelConfigRecord(
+            provider_id="default",
+            endpoint="https://example.com/v1",
+            api_key="",
+            model_id="demo-model",
+        )
+
+        with patch.object(urllib_request, "urlopen", side_effect=fake_urlopen):
+            with self.assertLogs("src.llm_client", level="WARNING") as captured_logs:
+                with self.assertRaises(LlmClientError):
+                    OpenAICompatibleClient(config).chat([ChatMessage(role="user", content="hello")])
+
+        self.assertEqual(attempts, 4)
+        self.assertEqual(len([line for line in captured_logs.output if "WARNING" in line]), 3)
+        self.assertTrue(any("ERROR" in line for line in captured_logs.output))
 
     def test_console_project_files_route_renders_file_management(self) -> None:
         with TemporaryDirectory() as tmp_dir:

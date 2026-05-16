@@ -48,6 +48,7 @@ from .project_store import (
 )
 from .project_store import get_task, list_tasks
 from .question_generator import generate_questions_for_chunk
+from .setup_logger import setup_logger
 from .task_runner import submit_task
 from .text_splitter import split_imported_file
 from .web_password import (
@@ -198,6 +199,7 @@ def _task_result(task):
 
 
 def create_app() -> Flask:
+    setup_logger()
     config = get_config()
     app = Flask(__name__)
     app.config.update(config.to_mapping())
