@@ -34,6 +34,7 @@ from .text_splitter import split_imported_file
 from .web_password import clear_web_password, get_web_password_record, get_password_file, set_web_password
 
 PROJECTS_DIR_NAME = "projects"
+MAX_PROJECT_NAME_LENGTH = 10
 
 
 def _resolve_project_dir(project_name: str) -> Path:
@@ -255,6 +256,8 @@ def show_config(project_dir: Path) -> None:
 @main.command("init", help="初始化项目目录。")
 @click.argument("project_name")
 def init_project(project_name: str) -> None:
+    if len(project_name) > MAX_PROJECT_NAME_LENGTH:
+        raise click.ClickException("项目名称不能超过 10 个字符。")
     project_dir = _resolve_project_dir(project_name)
     project = create_project(project_dir)
     click.echo(f"Initialized project: {project.name}")

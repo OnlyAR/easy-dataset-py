@@ -374,6 +374,8 @@ def create_app() -> Flask:
         name = payload.get("name", "")
         if not name:
             return jsonify({"error": "项目名称不能为空。"}), 400
+        if len(name) > 10:
+            return jsonify({"error": "项目名称不能超过 10 个字符。"}), 400
         if not re.match(r"^[a-zA-Z0-9_]+$", name):
             return jsonify({"error": "项目名称只能包含英文、数字和下划线。"}), 400
 

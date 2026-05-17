@@ -80,6 +80,9 @@ function validateProjectName(name) {
   if (!name) {
     return { valid: false, message: "" };
   }
+  if (name.length > 10) {
+    return { valid: false, message: "项目名称不能超过 10 个字符" };
+  }
   if (!/^[a-zA-Z0-9_]+$/.test(name)) {
     return { valid: false, message: "只能包含英文、数字和下划线" };
   }
