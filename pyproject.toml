@@ -6,5 +6,4 @@ dependencies = [
     "click>=8.1,<9",
     "Flask>=3.1,<4",
     "gunicorn>=25.3.0",
-    "pyrefly>=0.60.0",
 ]
