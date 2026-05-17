@@ -21,6 +21,10 @@ const state = {
   evalModelPage: 1,
   questionBanks: [],
   questionBankListPage: 1,
+  activeQuestionBankId: null,
+  questionBankDetail: null,
+  questionBankDetailFilterType: "all",
+  questionBankDetailPage: 1,
   modelEvalTasks: [],
   modelEvalTaskPage: 1,
   questionBankSelectedEvalIds: new Set(),
@@ -31,6 +35,7 @@ const state = {
   activeModelEvalTaskId: null,
   datasets: [],
   configData: null,
+  evalImportHelpMarkdown: "",
 };
 
 function $(selector) {
@@ -51,6 +56,154 @@ function escapeHtml(value) {
     .replace(/\>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function renderInlineMarkdown(value) {
+  return escapeHtml(value)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/__([^_]+)__/g, "<strong>$1</strong>")
+    .replace(/\*([^*]+)\*/g, "<em>$1</em>")
+    .replace(/_([^_]+)_/g, "<em>$1</em>");
+}
+
+function renderMarkdown(value) {
+  const lines = String(value == null ? "" : value).replace(/\r\n/g, "\n").split("\n");
+  const html = [];
+  let paragraph = [];
+  let listItems = [];
+  let tableRows = [];
+  let inCodeBlock = false;
+  let codeLanguage = "";
+  let codeLines = [];
+
+  function flushParagraph() {
+    if (!paragraph.length) {
+      return;
+    }
+    html.push("<p>" + renderInlineMarkdown(paragraph.join(" ")) + "</p>");
+    paragraph = [];
+  }
+
+  function flushList() {
+    if (!listItems.length) {
+      return;
+    }
+    html.push("<ul>" + listItems.map(function(item) {
+      return "<li>" + renderInlineMarkdown(item) + "</li>";
+    }).join("") + "</ul>");
+    listItems = [];
+  }
+
+  function flushTable() {
+    if (!tableRows.length) {
+      return;
+    }
+    const rows = tableRows.slice();
+    tableRows = [];
+    if (rows.length >= 2 && rows[1].every(function(cell) { return /^:?-{3,}:?$/.test(cell.trim()); })) {
+      const headCells = rows[0].map(function(cell) {
+        return "<th>" + renderInlineMarkdown(cell.trim()) + "</th>";
+      }).join("");
+      const bodyRows = rows.slice(2).map(function(row) {
+        return "<tr>" + row.map(function(cell) {
+          return "<td>" + renderInlineMarkdown(cell.trim()) + "</td>";
+        }).join("") + "</tr>";
+      }).join("");
+      html.push("<table><thead><tr>" + headCells + "</tr></thead><tbody>" + bodyRows + "</tbody></table>");
+      return;
+    }
+    rows.forEach(function(row) {
+      paragraph.push(row.join(" | "));
+    });
+  }
+
+  function flushCodeBlock() {
+    const languageClass = codeLanguage ? " language-" + escapeHtml(codeLanguage) : "";
+    html.push("<pre><code class=\"" + languageClass.trim() + "\">" + escapeHtml(codeLines.join("\n")) + "</code></pre>");
+    inCodeBlock = false;
+    codeLanguage = "";
+    codeLines = [];
+  }
+
+  function parseTableRow(line) {
+    if (line.indexOf("|") === -1) {
+      return null;
+    }
+    const trimmed = line.trim();
+    const content = trimmed.replace(/^\|/, "").replace(/\|$/, "");
+    const cells = content.split("|").map(function(cell) { return cell.trim(); });
+    return cells.length > 1 ? cells : null;
+  }
+
+  lines.forEach(function(line) {
+    const trimmed = line.trim();
+    let match;
+    if (inCodeBlock) {
+      if (trimmed.indexOf("```") === 0) {
+        flushCodeBlock();
+        return;
+      }
+      codeLines.push(line);
+      return;
+    }
+    match = trimmed.match(/^```([A-Za-z0-9_-]*)\s*$/);
+    if (match) {
+      flushParagraph();
+      flushList();
+      flushTable();
+      inCodeBlock = true;
+      codeLanguage = match[1] || "";
+      codeLines = [];
+      return;
+    }
+    if (!trimmed) {
+      flushParagraph();
+      flushList();
+      flushTable();
+      return;
+    }
+    match = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (match) {
+      flushParagraph();
+      flushList();
+      flushTable();
+      html.push("<h" + match[1].length + ">" + renderInlineMarkdown(match[2]) + "</h" + match[1].length + ">");
+      return;
+    }
+    match = trimmed.match(/^[-*+]\s+(.+)$/);
+    if (match) {
+      flushParagraph();
+      flushTable();
+      listItems.push(match[1]);
+      return;
+    }
+    match = trimmed.match(/^\d+[.)]\s+(.+)$/);
+    if (match) {
+      flushParagraph();
+      flushTable();
+      listItems.push(match[1]);
+      return;
+    }
+    const tableRow = parseTableRow(line);
+    if (tableRow) {
+      flushParagraph();
+      flushList();
+      tableRows.push(tableRow);
+      return;
+    }
+    flushList();
+    flushTable();
+    paragraph.push(trimmed);
+  });
+
+  if (inCodeBlock) {
+    flushCodeBlock();
+  }
+  flushParagraph();
+  flushList();
+  flushTable();
+  return html.join("");
 }
 
 function showToast(message, isError = false) {
@@ -217,6 +370,8 @@ function evalQuestionTypeLabel(questionType) {
   if (questionType === "open_ended") return "开放题";
   return questionType || "未知";
 }
+
+const OBJECTIVE_EVAL_TYPES = ["single_choice", "multiple_choice", "true_false"];
 
 function updateSelectionCount(nodeId, selectedCount, totalCount) {
   var counter = $("#" + nodeId);
@@ -696,6 +851,9 @@ function renderEvalDatasets(items) {
       const correctAnswer = Array.isArray(item.correct_answer)
         ? item.correct_answer.join(", ")
         : item.correct_answer;
+      const chunkLabel = item.chunk_id == null
+        ? "导入题"
+        : "分块 " + item.chunk_id;
       return `
       <article class="table-row file-row">
         <div class="file-checkbox">
@@ -710,7 +868,7 @@ function renderEvalDatasets(items) {
             <div class="task-title-line">
               <h3>测试题 #${escapeHtml(item.id)}</h3>
               <div class="row-meta">
-                <span class="meta-chip">分块 ${escapeHtml(item.chunk_id)}</span>
+                <span class="meta-chip">${escapeHtml(chunkLabel)}</span>
                 <span class="meta-chip">序号 ${escapeHtml(item.question_index)}</span>
                 <span class="meta-chip">${escapeHtml(evalQuestionTypeLabel(item.question_type))}</span>
               </div>
@@ -756,7 +914,7 @@ function getFilteredEvalDatasets() {
 
 function objectiveEvalItems(items) {
   return items.filter(function(item) {
-    return ["single_choice", "multiple_choice", "true_false"].indexOf(item.question_type) !== -1;
+    return OBJECTIVE_EVAL_TYPES.indexOf(item.question_type) !== -1;
   });
 }
 
@@ -829,8 +987,13 @@ function renderQuestionBanks(items) {
     paged.items,
     (item) => {
       const summary = item.summary || {};
+      const typeChips = OBJECTIVE_EVAL_TYPES.filter(function(questionType) {
+        return Number(summary[questionType] || 0) > 0;
+      }).map(function(questionType) {
+        return `<span class="meta-chip">${escapeHtml(evalQuestionTypeLabel(questionType))} ${escapeHtml(summary[questionType])}</span>`;
+      }).join("");
       return `
-        <article class="table-row">
+        <article class="table-row clickable-row" data-question-bank-id="${escapeHtml(item.id)}">
           <header>
             <div class="task-title-line">
               <h3>${escapeHtml(item.name)}</h3>
@@ -839,9 +1002,7 @@ function renderQuestionBanks(items) {
             <button type="button" class="danger-button row-action-button" data-delete-question-bank-id="${escapeHtml(item.id)}">删除</button>
           </header>
           <div class="row-meta">
-            <span class="meta-chip">单选 ${escapeHtml(summary.single_choice || 0)}</span>
-            <span class="meta-chip">多选 ${escapeHtml(summary.multiple_choice || 0)}</span>
-            <span class="meta-chip">判断 ${escapeHtml(summary.true_false || 0)}</span>
+            ${typeChips || "<span class=\"meta-chip\">暂无题目</span>"}
           </div>
         </article>
       `;
@@ -849,6 +1010,17 @@ function renderQuestionBanks(items) {
     "暂无题库。",
   );
   renderListPagination("question-bank-list-pagination", items.length, paged.totalPages, "questionBankListPage", function() { renderQuestionBanks(items); });
+
+  eachNode(document.querySelectorAll("[data-question-bank-id]"), function(row) {
+    row.addEventListener("click", function(event) {
+      if (event.target.closest("button")) {
+        return;
+      }
+      openQuestionBankDetail(Number(row.getAttribute("data-question-bank-id"))).catch(function(error) {
+        showToast(error.message, true);
+      });
+    });
+  });
 
   eachNode(document.querySelectorAll("[data-delete-question-bank-id]"), function(button) {
     button.addEventListener("click", function() {
@@ -868,6 +1040,120 @@ function renderQuestionBanks(items) {
       });
     });
   });
+}
+
+function questionBankDetailItems() {
+  const detail = state.questionBankDetail || {};
+  const questions = detail.questions || [];
+  if (state.questionBankDetailFilterType === "all") {
+    return questions;
+  }
+  return questions.filter(function(item) {
+    return item.question_type === state.questionBankDetailFilterType;
+  });
+}
+
+function renderQuestionBankDetail(detail) {
+  state.questionBankDetail = detail;
+  const container = $("#question-bank-detail");
+  if (!container) {
+    return;
+  }
+  const summary = detail.summary || {};
+  const questions = detail.questions || [];
+  const availableTypes = OBJECTIVE_EVAL_TYPES.filter(function(questionType) {
+    return Number(summary[questionType] || 0) > 0;
+  });
+  if (state.questionBankDetailFilterType !== "all" && availableTypes.indexOf(state.questionBankDetailFilterType) === -1) {
+    state.questionBankDetailFilterType = "all";
+  }
+  const filteredItems = questionBankDetailItems();
+  const paged = getPagedItems(filteredItems, "questionBankDetailPage", 10);
+  const filterButtons = [
+    `<button type="button" class="tab-button ${state.questionBankDetailFilterType === "all" ? "active" : ""}" data-question-bank-detail-filter="all">全部 ${escapeHtml(questions.length)}</button>`,
+  ].concat(availableTypes.map(function(questionType) {
+    return `<button type="button" class="tab-button ${state.questionBankDetailFilterType === questionType ? "active" : ""}" data-question-bank-detail-filter="${escapeHtml(questionType)}">${escapeHtml(evalQuestionTypeLabel(questionType))} ${escapeHtml(summary[questionType] || 0)}</button>`;
+  })).join("");
+  const cards = paged.items.map(function(item) {
+    const options = Array.isArray(item.options) ? item.options : [];
+    const correctAnswer = Array.isArray(item.correct_answer) ? item.correct_answer.join(", ") : item.correct_answer;
+    const chunkLabel = item.chunk_id == null ? "导入题" : "分块 " + item.chunk_id;
+    return `
+      <article class="table-row file-row compact-row">
+        <div class="file-content">
+          <header>
+            <div class="task-title-line">
+              <h3>${escapeHtml(evalQuestionTypeLabel(item.question_type))} #${escapeHtml(item.id)}</h3>
+              <div class="row-meta">
+                <span class="meta-chip">${escapeHtml(chunkLabel)}</span>
+                <span class="meta-chip">序号 ${escapeHtml(item.question_index)}</span>
+              </div>
+            </div>
+          </header>
+          <p><strong>题目：</strong>${escapeHtml(item.question)}</p>
+          ${options.length ? `<p><strong>选项：</strong>${options.map((option, index) => `${String.fromCharCode(65 + index)}. ${escapeHtml(option)}`).join(" / ")}</p>` : ""}
+          <p><strong>标准答案：</strong>${escapeHtml(correctAnswer)}</p>
+          ${item.tags ? `<p><strong>标签：</strong>${escapeHtml(item.tags)}</p>` : ""}
+          ${item.note ? `<p><strong>备注：</strong>${escapeHtml(item.note)}</p>` : ""}
+        </div>
+      </article>
+    `;
+  }).join("");
+
+  container.innerHTML = `
+    <section class="detail-summary">
+      <div class="score-block">
+        <span>总题数</span>
+        <strong>${escapeHtml(summary.total || questions.length || 0)}</strong>
+      </div>
+      <div class="detail-meta-grid">
+        <div class="meta-item"><label>题库名称</label><strong>${escapeHtml(detail.name || "未命名题库")}</strong></div>
+        <div class="meta-item"><label>创建时间</label><strong>${escapeHtml(detail.created_at || "未知")}</strong></div>
+      </div>
+    </section>
+    <div class="question-bank-filter-bar detail-filter-bar">
+      <div class="question-bank-filter-actions">${filterButtons}</div>
+    </div>
+    <div class="table-list">${cards || "<div class=\"empty-state\">当前分类暂无题目。</div>"}</div>
+    <div id="question-bank-detail-pagination" class="pagination-bar"></div>
+  `;
+  renderListPagination(
+    "question-bank-detail-pagination",
+    filteredItems.length,
+    paged.totalPages,
+    "questionBankDetailPage",
+    function() { renderQuestionBankDetail(state.questionBankDetail || detail); },
+  );
+  eachNode(document.querySelectorAll("[data-question-bank-detail-filter]"), function(button) {
+    button.addEventListener("click", function() {
+      state.questionBankDetailFilterType = button.getAttribute("data-question-bank-detail-filter") || "all";
+      state.questionBankDetailPage = 1;
+      renderQuestionBankDetail(state.questionBankDetail || detail);
+    });
+  });
+}
+
+async function openQuestionBankDetail(bankId, preserveState) {
+  state.activeQuestionBankId = bankId;
+  if (!preserveState) {
+    state.questionBankDetailFilterType = "all";
+    state.questionBankDetailPage = 1;
+  }
+  const listPanel = $("#question-bank-list-panel");
+  const detailPanel = $("#question-bank-detail-panel");
+  if (listPanel) { listPanel.classList.add("hidden"); }
+  if (detailPanel) { detailPanel.classList.remove("hidden"); }
+  const payload = await requestJson(withProject(`/api/model-eval/question-banks/${bankId}`));
+  renderQuestionBankDetail(payload.data || {});
+}
+
+function closeQuestionBankDetail() {
+  state.activeQuestionBankId = null;
+  state.questionBankDetail = null;
+  const listPanel = $("#question-bank-list-panel");
+  const detailPanel = $("#question-bank-detail-panel");
+  if (listPanel) { listPanel.classList.remove("hidden"); }
+  if (detailPanel) { detailPanel.classList.add("hidden"); }
 }
 
 function renderQuestionBankPicker(items) {
@@ -1082,6 +1368,22 @@ function renderModelEvalTaskDetail(payload) {
       </article>
     `;
   }).join("");
+  const summaryTask = data.summary_task || null;
+  const summaryGenerating = summaryTask && (summaryTask.status === "pending" || summaryTask.status === "running");
+  const canGenerateSummary = data.status === "completed" && !summaryGenerating;
+  const summaryHtml = data.summary
+    ? `
+      <section class="eval-summary-box">
+        <div class="summary-meta">生成时间：${escapeHtml(data.summary_generated_at || "未知")}</div>
+        <div class="summary-content">${renderMarkdown(data.summary)}</div>
+      </section>
+    `
+    : `
+      <section class="subtle-box">
+        ${summaryGenerating ? "总结生成中，请稍后刷新查看。" : "暂无评测总结。"}
+        ${summaryTask && summaryTask.status === "failed" ? `<div class="form-hint error">总结生成失败：${escapeHtml(summaryTask.error || "未知错误")}</div>` : ""}
+      </section>
+    `;
 
   container.innerHTML = `
     <section class="detail-summary">
@@ -1101,9 +1403,28 @@ function renderModelEvalTaskDetail(payload) {
         ${typeRows}
       </div>
     </section>
-    <div class="subtle-box">模型：${escapeHtml(data.model_name || "未知")}；题库：${escapeHtml(data.bank_name || "未知")}</div>
+    <div class="detail-action-row">
+      <div class="subtle-box">模型：${escapeHtml(data.model_name || "未知")}；题库：${escapeHtml(data.bank_name || "未知")}</div>
+      ${data.summary ? `<button type="button" id="export-model-eval-summary" class="ghost-button">导出总结</button>` : ""}
+      <button type="button" id="generate-model-eval-summary" class="primary-button" ${canGenerateSummary ? "" : "disabled"}>
+        ${summaryGenerating ? "总结生成中" : data.summary ? "重新生成总结" : "生成总结"}
+      </button>
+    </div>
+    ${summaryHtml}
     <div class="table-list">${itemRows || "<div class=\"empty-state\">暂无结果。</div>"}</div>
   `;
+  const summaryButton = $("#generate-model-eval-summary");
+  if (summaryButton) {
+    summaryButton.addEventListener("click", function() {
+      generateModelEvalSummary(data.id).catch(function(error) { showToast(error.message, true); });
+    });
+  }
+  const exportSummaryButton = $("#export-model-eval-summary");
+  if (exportSummaryButton) {
+    exportSummaryButton.addEventListener("click", function() {
+      exportModelEvalSummary(data.id).catch(function(error) { showToast(error.message, true); });
+    });
+  }
 }
 
 function setModelEvalTab(tabName) {
@@ -1134,6 +1455,22 @@ function closeModal(id) {
   }
 }
 
+async function openEvalImportHelp() {
+  const content = $("#eval-import-help-content");
+  openModal("eval-import-help-modal");
+  if (!content) {
+    return;
+  }
+  if (state.evalImportHelpMarkdown) {
+    content.innerHTML = renderMarkdown(state.evalImportHelpMarkdown);
+    return;
+  }
+  content.textContent = "正在加载帮助文档...";
+  const payload = await requestJson(withProject("/api/eval-datasets/import/help"));
+  state.evalImportHelpMarkdown = payload.data && payload.data.markdown ? payload.data.markdown : "";
+  content.innerHTML = renderMarkdown(state.evalImportHelpMarkdown || "帮助文档为空。");
+}
+
 async function openModelEvalTaskDetail(taskId) {
   state.activeModelEvalTaskId = taskId;
   const listPanel = $("#model-eval-task-list-panel");
@@ -1142,6 +1479,27 @@ async function openModelEvalTaskDetail(taskId) {
   if (detailPanel) { detailPanel.classList.remove("hidden"); }
   const payload = await requestJson(withProject(`/api/model-eval/tasks/${taskId}`));
   renderModelEvalTaskDetail(payload.data || {});
+}
+
+async function generateModelEvalSummary(taskId) {
+  if (!taskId) {
+    throw new Error("任务 ID 缺失。");
+  }
+  const payload = await requestJson(withProject(`/api/model-eval/tasks/${taskId}/summary`), {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  const summaryTaskId = payload.data && payload.data.task_id ? payload.data.task_id : "";
+  showToast(summaryTaskId ? "已创建总结生成任务 #" + summaryTaskId : "已创建总结生成任务");
+  await openModelEvalTaskDetail(taskId);
+}
+
+async function exportModelEvalSummary(taskId) {
+  if (!taskId) {
+    throw new Error("任务 ID 缺失。");
+  }
+  await window.EasyDatasetAuth.download(withProject(`/api/model-eval/tasks/${taskId}/summary/download`));
+  showToast("已开始下载评测总结");
 }
 
 function closeModelEvalTaskDetail() {
@@ -1164,6 +1522,9 @@ async function loadModelEval() {
   renderModelEvalTasks(tasksPayload.data || []);
   state.evalDatasets = evalPayload.data || [];
   renderQuestionBankPicker(state.evalDatasets);
+  if (state.activeQuestionBankId) {
+    await openQuestionBankDetail(state.activeQuestionBankId, true);
+  }
   if (state.activeModelEvalTaskId) {
     await openModelEvalTaskDetail(state.activeModelEvalTaskId);
   }
@@ -1497,6 +1858,18 @@ function initialize() {
     });
   }); }
 
+  el = $("#open-import-evals");
+  if (el) { el.addEventListener("click", function() {
+    openModal("eval-import-modal");
+  }); }
+
+  el = $("#open-eval-import-help");
+  if (el) { el.addEventListener("click", function() {
+    openEvalImportHelp().catch(function(error) {
+      showToast(error.message, true);
+    });
+  }); }
+
   eachNode(document.querySelectorAll("[data-model-eval-tab]"), function(button) {
     button.addEventListener("click", function() {
       setModelEvalTab(button.getAttribute("data-model-eval-tab") || "models");
@@ -1545,6 +1918,11 @@ function initialize() {
       state.questionBankSelectedEvalIds.delete(itemId);
     });
     renderQuestionBankPicker(state.evalDatasets);
+  }); }
+
+  el = $("#back-question-bank-list");
+  if (el) { el.addEventListener("click", function() {
+    closeQuestionBankDetail();
   }); }
 
   el = $("#open-create-model-eval-task");
@@ -1664,6 +2042,24 @@ function initialize() {
     var downloadUrl = withProject("/api/export/download?format=" + encodeURIComponent(format));
     return window.EasyDatasetAuth.download(downloadUrl).then(function() {
       showToast("已开始下载导出文件");
+    });
+  });
+
+  bindForm("#eval-import-form", function(formData) {
+    var file = formData.get("file");
+    if (!file || !file.name) {
+      return Promise.reject(new Error("请选择要导入的 JSON 文件。"));
+    }
+    return requestJson(withProject("/api/eval-datasets/import"), {
+      method: "POST",
+      body: formData,
+    }).then(function(payload) {
+      var imported = payload.data && payload.data.imported ? payload.data.imported : 0;
+      closeModal("eval-import-modal");
+      var form = $("#eval-import-form");
+      if (form) { form.reset(); }
+      state.selectedEvalIds.clear();
+      showToast("已导入 " + imported + " 道测试题");
     });
   });
 

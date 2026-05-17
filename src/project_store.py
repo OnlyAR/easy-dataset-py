@@ -88,7 +88,7 @@ class DatasetRecord:
 @dataclass(slots=True)
 class EvalDatasetRecord:
     id: int
-    chunk_id: int
+    chunk_id: int | None
     question_index: int
     question_type: str
     question: str
@@ -385,9 +385,7 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
             KEY
             AUTOINCREMENT,
             chunk_id
-            INTEGER
-            NOT
-            NULL,
+            INTEGER,
             question_index
             INTEGER
             NOT
@@ -655,6 +653,145 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
         )
         """
     )
+    _ensure_eval_datasets_allow_imports(connection)
+
+
+def _ensure_eval_datasets_allow_imports(connection: sqlite3.Connection) -> None:
+    columns = connection.execute("PRAGMA table_info(eval_datasets)").fetchall()
+    chunk_column = next((column for column in columns if column[1] == "chunk_id"), None)
+    if chunk_column is None or int(chunk_column[3]) == 0:
+        return
+
+    bank_items = connection.execute(
+        "SELECT bank_id, eval_dataset_id FROM eval_question_bank_items"
+    ).fetchall()
+    eval_results = connection.execute(
+        """
+        SELECT id,
+               task_id,
+               eval_dataset_id,
+               model_answer,
+               score,
+               is_correct,
+               judge_response,
+               duration_ms,
+               status,
+               error_message,
+               created_at
+        FROM model_eval_results
+        """
+    ).fetchall()
+
+    connection.execute("DROP TABLE IF EXISTS eval_question_bank_items")
+    connection.execute("DROP TABLE IF EXISTS model_eval_results")
+    connection.execute("ALTER TABLE eval_datasets RENAME TO eval_datasets_old")
+    connection.execute(
+        """
+        CREATE TABLE eval_datasets
+        (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            chunk_id INTEGER,
+            question_index INTEGER NOT NULL,
+            question_type TEXT NOT NULL,
+            question TEXT NOT NULL,
+            options TEXT NOT NULL DEFAULT '',
+            correct_answer TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (chunk_id) REFERENCES chunks (id) ON DELETE CASCADE
+        )
+        """
+    )
+    connection.execute(
+        """
+        INSERT INTO eval_datasets (
+            id,
+            chunk_id,
+            question_index,
+            question_type,
+            question,
+            options,
+            correct_answer,
+            tags,
+            note,
+            created_at
+        )
+        SELECT id,
+               chunk_id,
+               question_index,
+               question_type,
+               question,
+               options,
+               correct_answer,
+               tags,
+               note,
+               created_at
+        FROM eval_datasets_old
+        """
+    )
+    connection.execute("DROP TABLE eval_datasets_old")
+    connection.execute(
+        """
+        CREATE TABLE eval_question_bank_items
+        (
+            bank_id INTEGER NOT NULL,
+            eval_dataset_id INTEGER NOT NULL,
+            PRIMARY KEY (bank_id, eval_dataset_id),
+            FOREIGN KEY (bank_id) REFERENCES eval_question_banks (id) ON DELETE CASCADE,
+            FOREIGN KEY (eval_dataset_id) REFERENCES eval_datasets (id) ON DELETE CASCADE
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE model_eval_results
+        (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id INTEGER NOT NULL,
+            eval_dataset_id INTEGER NOT NULL,
+            model_answer TEXT NOT NULL DEFAULT '',
+            score REAL NOT NULL DEFAULT 0,
+            is_correct INTEGER NOT NULL DEFAULT 0,
+            judge_response TEXT NOT NULL DEFAULT '',
+            duration_ms INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'success',
+            error_message TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            UNIQUE (task_id, eval_dataset_id),
+            FOREIGN KEY (task_id) REFERENCES tasks (id) ON DELETE CASCADE,
+            FOREIGN KEY (eval_dataset_id) REFERENCES eval_datasets (id) ON DELETE CASCADE
+        )
+        """
+    )
+    if bank_items:
+        connection.executemany(
+            """
+            INSERT INTO eval_question_bank_items (bank_id, eval_dataset_id)
+            VALUES (?, ?)
+            """,
+            bank_items,
+        )
+    if eval_results:
+        connection.executemany(
+            """
+            INSERT INTO model_eval_results (
+                id,
+                task_id,
+                eval_dataset_id,
+                model_answer,
+                score,
+                is_correct,
+                judge_response,
+                duration_ms,
+                status,
+                error_message,
+                created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            eval_results,
+        )
 
 
 def init_project(project_dir: Path) -> ProjectInfo:
@@ -1464,6 +1601,54 @@ def append_eval_datasets_for_chunk(project: ProjectInfo, chunk_id: int, eval_que
     return len(rows)
 
 
+def import_eval_datasets(project: ProjectInfo, eval_questions: list[dict[str, object]]) -> int:
+    created_at = _timestamp()
+    inserted = 0
+    with sqlite3.connect(project.database_path) as connection:
+        _ensure_schema(connection)
+        for item in eval_questions:
+            options = item.get("options", [])
+            serialized_options = json.dumps(options, ensure_ascii=False) if options else ""
+            correct_answer_value = item.get("correct_answer", "")
+            if isinstance(correct_answer_value, str):
+                serialized_correct_answer = correct_answer_value
+            else:
+                serialized_correct_answer = json.dumps(correct_answer_value, ensure_ascii=False)
+            cursor = connection.execute(
+                """
+                INSERT INTO eval_datasets (chunk_id,
+                                           question_index,
+                                           question_type,
+                                           question,
+                                           options,
+                                           correct_answer,
+                                           tags,
+                                           note,
+                                           created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    None,
+                    0,
+                    str(item.get("question_type", "")),
+                    str(item.get("question", "")),
+                    serialized_options,
+                    serialized_correct_answer,
+                    str(item.get("tags", "")),
+                    str(item.get("note", "")),
+                    created_at,
+                ),
+            )
+            eval_dataset_id = int(cursor.lastrowid)
+            connection.execute(
+                "UPDATE eval_datasets SET question_index = ? WHERE id = ?",
+                (eval_dataset_id, eval_dataset_id),
+            )
+            inserted += 1
+        connection.commit()
+    return inserted
+
+
 def list_eval_datasets(project: ProjectInfo) -> list[EvalDatasetRecord]:
     with sqlite3.connect(project.database_path) as connection:
         _ensure_schema(connection)
@@ -1480,7 +1665,7 @@ def list_eval_datasets(project: ProjectInfo) -> list[EvalDatasetRecord]:
                    note,
                    created_at
             FROM eval_datasets
-            ORDER BY chunk_id ASC, question_index ASC
+            ORDER BY chunk_id IS NULL ASC, chunk_id ASC, question_index ASC
             """
         ).fetchall()
 
@@ -1932,6 +2117,29 @@ def update_task_status(
         connection.commit()
 
     return get_task(project, task_id)
+
+
+def merge_task_result(project: ProjectInfo, task_id: int, result_patch: dict[str, object]) -> TaskRecord:
+    existing = get_task(project, task_id)
+    if existing is None:
+        raise ValueError(f"Task {task_id} was not found.")
+    try:
+        existing_result = json.loads(existing.result) if existing.result else {}
+    except json.JSONDecodeError:
+        existing_result = {}
+    existing_result.update(result_patch)
+    return update_task_status(
+        project,
+        task_id,
+        status=existing.status,
+        result=existing_result,
+        error=existing.error,
+        progress_current=existing.progress_current,
+        progress_total=existing.progress_total,
+        progress_message=existing.progress_message,
+        started_at=existing.started_at,
+        finished_at=existing.finished_at,
+    )
 
 
 def cancel_task(project: ProjectInfo, task_id: int) -> TaskRecord | None:

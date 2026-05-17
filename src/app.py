@@ -29,6 +29,7 @@ from .project_store import (
     get_eval_model,
     get_eval_question_bank,
     get_model_config,
+    import_eval_datasets,
     import_file_into_project,
     init_project,
     list_chunks,
@@ -138,6 +139,10 @@ def _get_auth_root(app: Flask) -> Path:
     return Path(app.config["data_root"]).expanduser().resolve()
 
 
+def _get_eval_import_help() -> str:
+    return (Path(__file__).resolve().parent / "eval_import_help.md").read_text(encoding="utf-8")
+
+
 def _is_api_auth_exempt(path: str) -> bool:
     return path in {"/api/auth/status", "/api/auth/login"}
 
@@ -158,6 +163,14 @@ CONSOLE_SECTIONS = {
     "qa": "训练集",
     "evals": "测试集",
     "model-eval": "模型评测",
+}
+
+VALID_EVAL_QUESTION_TYPES = {
+    "true_false",
+    "single_choice",
+    "multiple_choice",
+    "short_answer",
+    "open_ended",
 }
 
 
@@ -181,6 +194,69 @@ def _decode_eval_dataset(dataset):
         "tags": dataset.tags,
         "note": dataset.note,
         "created_at": dataset.created_at,
+    }
+
+
+def _coerce_json_list(value):
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return value
+        return parsed if isinstance(parsed, list) else value
+    return value
+
+
+def _normalize_imported_eval_item(item, index: int, fallback_question_type: str, fallback_tags: str):
+    if not isinstance(item, dict):
+        raise ValueError(f"第 {index} 项必须是对象。")
+
+    question = str(item.get("question", "")).strip()
+    question_type = str(
+        item.get("question_type") or item.get("questionType") or fallback_question_type
+    ).strip()
+    correct_answer = item.get("correct_answer", item.get("correctAnswer", ""))
+    options = item.get("options", [])
+    tags = item.get("tags", fallback_tags)
+    note = item.get("note", "")
+
+    if not question:
+        raise ValueError(f"第 {index} 项缺少 question。")
+    if question_type not in VALID_EVAL_QUESTION_TYPES:
+        raise ValueError(f"第 {index} 项的题型不支持：{question_type or '空'}。")
+
+    options = _coerce_json_list(options)
+    correct_answer = _coerce_json_list(correct_answer)
+    if question_type in {"single_choice", "multiple_choice"}:
+        if not isinstance(options, list) or len(options) < 2:
+            raise ValueError(f"第 {index} 项的 options 必须至少包含 2 个选项。")
+        options = [str(option).strip() for option in options]
+    else:
+        options = []
+
+    if question_type == "multiple_choice":
+        if isinstance(correct_answer, str):
+            correct_answer = [letter for letter in re.split(r"[\s,，]+", correct_answer.strip()) if letter]
+        if not isinstance(correct_answer, list) or not correct_answer:
+            raise ValueError(f"第 {index} 项的 correct_answer 必须是非空数组。")
+        correct_answer = [str(answer).strip().upper() for answer in correct_answer]
+    else:
+        correct_answer = str(correct_answer).strip()
+        if not correct_answer:
+            raise ValueError(f"第 {index} 项缺少 correct_answer。")
+
+    if isinstance(tags, list):
+        tags = ",".join(str(tag).strip() for tag in tags if str(tag).strip())
+
+    return {
+        "question_type": question_type,
+        "question": question,
+        "options": options,
+        "correct_answer": correct_answer,
+        "tags": str(tags or "").strip(),
+        "note": str(note or "").strip(),
     }
 
 
@@ -667,6 +743,58 @@ def create_app() -> Flask:
 
         return jsonify({"data": items})
 
+    @app.get("/api/eval-datasets/import/help")
+    def api_eval_datasets_import_help():
+        return jsonify({"data": {"markdown": _get_eval_import_help()}})
+
+    @app.post("/api/eval-datasets/import")
+    def api_eval_datasets_import():
+        project_info, error_response = _require_project(app)
+        if error_response is not None:
+            return error_response
+
+        upload = request.files.get("file")
+        if upload is None or not upload.filename:
+            return jsonify({"error": "请上传 JSON 文件。"}), 400
+        if not upload.filename.lower().endswith(".json"):
+            return jsonify({"error": "当前仅支持导入 JSON 文件。"}), 400
+
+        fallback_question_type = request.form.get("question_type", "").strip()
+        if fallback_question_type and fallback_question_type not in VALID_EVAL_QUESTION_TYPES:
+            return jsonify({"error": f"题型不支持：{fallback_question_type}。"}), 400
+        fallback_tags = request.form.get("tags", "").strip()
+
+        try:
+            payload = json.loads(upload.read().decode("utf-8-sig"))
+        except UnicodeDecodeError:
+            return jsonify({"error": "JSON 文件必须使用 UTF-8 编码。"}), 400
+        except json.JSONDecodeError as exc:
+            return jsonify({"error": f"JSON 解析失败：{exc.msg}。"}), 400
+
+        if isinstance(payload, dict):
+            for key in ("data", "items", "questions"):
+                if isinstance(payload.get(key), list):
+                    payload = payload[key]
+                    break
+        if not isinstance(payload, list) or not payload:
+            return jsonify({"error": "JSON 内容必须是非空数组，或包含 data/items/questions 数组。"}), 400
+
+        normalized_items = []
+        errors = []
+        for index, item in enumerate(payload, start=1):
+            try:
+                normalized_items.append(
+                    _normalize_imported_eval_item(item, index, fallback_question_type, fallback_tags)
+                )
+            except ValueError as exc:
+                errors.append(str(exc))
+
+        if errors:
+            return jsonify({"error": "导入数据校验失败。", "details": errors[:10], "total_errors": len(errors)}), 400
+
+        imported = import_eval_datasets(project_info, normalized_items)
+        return jsonify({"data": {"imported": imported}})
+
     @app.post("/api/eval-datasets/delete")
     def api_eval_datasets_delete():
         project_info, error_response = _require_project(app)
@@ -805,6 +933,28 @@ def create_app() -> Flask:
             return jsonify({"error": "题库不存在。"}), 404
         return jsonify({"data": {"deleted": True}})
 
+    @app.get("/api/model-eval/question-banks/<int:bank_id>")
+    def api_model_eval_question_bank_detail(bank_id: int):
+        project_info, error_response = _require_project(app)
+        if error_response is not None:
+            return error_response
+
+        bank = get_eval_question_bank(project_info, bank_id)
+        if bank is None:
+            return jsonify({"error": "题库不存在。"}), 404
+        questions = [_decode_eval_dataset(dataset) for dataset in list_eval_datasets_for_bank(project_info, bank_id)]
+        return jsonify(
+            {
+                "data": {
+                    "id": bank.id,
+                    "name": bank.name,
+                    "created_at": bank.created_at,
+                    "summary": summarize_eval_question_bank(project_info, bank.id),
+                    "questions": questions,
+                }
+            }
+        )
+
     @app.get("/api/model-eval/tasks")
     def api_model_eval_tasks():
         project_info, error_response = _require_project(app)
@@ -858,6 +1008,57 @@ def create_app() -> Flask:
         task_id = submit_task(project_info, "model-evaluation", {"model_id": model_id, "bank_id": bank_id})
         return jsonify({"data": {"task_id": task_id}}), 202
 
+    @app.post("/api/model-eval/tasks/<int:task_id>/summary")
+    def api_model_eval_create_summary(task_id: int):
+        project_info, error_response = _require_project(app)
+        if error_response is not None:
+            return error_response
+
+        model_config, config_error = _require_complete_config(project_info)
+        if config_error is not None:
+            return config_error
+
+        task = get_task(project_info, task_id)
+        if task is None or task.task_type != "model-evaluation":
+            return jsonify({"error": "模型评测任务不存在。"}), 404
+        if task.status != "completed":
+            return jsonify({"error": "只能为已完成的模型评测任务生成总结。"}), 400
+
+        for existing_task in list_tasks(project_info):
+            existing_payload = _task_payload(existing_task)
+            if (
+                existing_task.task_type == "model-evaluation-summary"
+                and int(existing_payload.get("target_task_id", 0)) == task_id
+                and existing_task.status in {"pending", "running"}
+            ):
+                return jsonify({"data": {"task_id": existing_task.id, "status": existing_task.status}}), 202
+
+        summary_task_id = submit_task(project_info, "model-evaluation-summary", {"target_task_id": task_id})
+        return jsonify({"data": {"task_id": summary_task_id}}), 202
+
+    @app.get("/api/model-eval/tasks/<int:task_id>/summary/download")
+    def api_model_eval_download_summary(task_id: int):
+        project_info, error_response = _require_project(app)
+        if error_response is not None:
+            return error_response
+
+        task = get_task(project_info, task_id)
+        if task is None or task.task_type != "model-evaluation":
+            return jsonify({"error": "模型评测任务不存在。"}), 404
+
+        result = _task_result(task)
+        summary = str(result.get("summary", "")).strip()
+        if not summary:
+            return jsonify({"error": "当前评测任务还没有可导出的总结。"}), 400
+
+        buffer = io.BytesIO((summary + "\n").encode("utf-8"))
+        return send_file(
+            buffer,
+            as_attachment=True,
+            download_name=f"model-eval-task-{task.id}-summary.md",
+            mimetype="text/markdown; charset=utf-8",
+        )
+
     @app.get("/api/model-eval/tasks/<int:task_id>")
     def api_model_eval_task_detail(task_id: int):
         project_info, error_response = _require_project(app)
@@ -910,6 +1111,15 @@ def create_app() -> Flask:
             score = round((correct_questions / total_questions) * 100, 2) if total_questions else 0
         model = get_eval_model(project_info, int(payload.get("model_id", 0))) if payload.get("model_id") else None
         bank = get_eval_question_bank(project_info, bank_id) if bank_id else None
+        summary_task = None
+        for candidate in list_tasks(project_info):
+            candidate_payload = _task_payload(candidate)
+            if (
+                candidate.task_type == "model-evaluation-summary"
+                and int(candidate_payload.get("target_task_id", 0)) == task_id
+            ):
+                summary_task = candidate
+                break
         return jsonify(
             {
                 "data": {
@@ -929,6 +1139,20 @@ def create_app() -> Flask:
                     "created_at": task.created_at,
                     "started_at": task.started_at,
                     "finished_at": task.finished_at,
+                    "summary": result.get("summary", ""),
+                    "summary_generated_at": result.get("summary_generated_at", ""),
+                    "summary_task": (
+                        {
+                            "id": summary_task.id,
+                            "status": summary_task.status,
+                            "progress_current": summary_task.progress_current,
+                            "progress_total": summary_task.progress_total,
+                            "progress_message": summary_task.progress_message,
+                            "error": summary_task.error,
+                        }
+                        if summary_task
+                        else None
+                    ),
                 }
             }
         )

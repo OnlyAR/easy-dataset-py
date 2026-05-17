@@ -288,6 +288,7 @@
                         <h2>测试集 <span id="eval-list-count" class="title-count">(0/0)</span></h2>
                     </div>
                     <div class="header-actions">
+                        <button type="button" id="open-import-evals" class="primary-button">导入</button>
                         <button type="button" id="export-selected-eval-type" class="ghost-button">导出当前题型</button>
                         <button type="button" id="select-all-evals" class="ghost-button">全选</button>
                         <button type="button" id="clear-all-evals" class="ghost-button">取消全选</button>
@@ -348,7 +349,7 @@
             </div>
 
             <div id="model-eval-tab-banks" class="model-eval-tab-panel hidden">
-                <section class="panel wide-panel">
+                <section class="panel wide-panel" id="question-bank-list-panel">
                     <div class="panel-header">
                         <div>
                             <h2>题库列表</h2>
@@ -357,6 +358,15 @@
                     </div>
                     <div id="question-bank-list" class="table-list empty-state">暂无题库。</div>
                     <div id="question-bank-list-pagination" class="pagination-bar"></div>
+                </section>
+                <section class="panel wide-panel hidden" id="question-bank-detail-panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>题库详情</h2>
+                        </div>
+                        <button type="button" id="back-question-bank-list" class="ghost-button">返回题库列表</button>
+                    </div>
+                    <div id="question-bank-detail" class="task-detail-view"></div>
                 </section>
             </div>
 
@@ -414,6 +424,50 @@
                 <button type="submit" class="primary-button">确认添加</button>
             </div>
         </form>
+    </div>
+</div>
+<div id="eval-import-modal" class="modal-overlay" hidden>
+    <div class="modal-panel">
+        <div class="panel-header">
+            <h2>导入测试集</h2>
+            <div class="header-actions">
+                <button type="button" id="open-eval-import-help" class="icon-help-button" title="查看导入帮助" aria-label="查看导入帮助">?</button>
+                <button type="button" class="ghost-button" data-close-modal="eval-import-modal">关闭</button>
+            </div>
+        </div>
+        <form id="eval-import-form" class="stack-form">
+            <label>
+                <span>JSON 文件</span>
+                <input name="file" type="file" accept="application/json,.json" required>
+            </label>
+            <label>
+                <span>默认题型</span>
+                <select name="question_type">
+                    <option value="">从文件读取 question_type / questionType</option>
+                    <option value="single_choice">单选题</option>
+                    <option value="multiple_choice">多选题</option>
+                    <option value="true_false">判断题</option>
+                    <option value="short_answer">简答题</option>
+                    <option value="open_ended">开放题</option>
+                </select>
+            </label>
+            <label>
+                <span>默认标签（可选）</span>
+                <input name="tags" type="text" placeholder="多个标签用逗号分隔">
+            </label>
+            <div class="form-actions">
+                <button type="submit" class="primary-button">确认导入</button>
+            </div>
+        </form>
+    </div>
+</div>
+<div id="eval-import-help-modal" class="modal-overlay" hidden>
+    <div class="modal-panel large-modal">
+        <div class="panel-header">
+            <h2>导入帮助</h2>
+            <button type="button" class="ghost-button" data-close-modal="eval-import-help-modal">关闭</button>
+        </div>
+        <div id="eval-import-help-content" class="markdown-content">正在加载帮助文档...</div>
     </div>
 </div>
 <div id="question-bank-modal" class="modal-overlay" hidden>

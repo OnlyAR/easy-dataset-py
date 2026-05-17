@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .answer_generator import generate_answer_for_question
 from .eval_generator import generate_eval_questions_for_chunk
+from .eval_summary import build_eval_summary
 from .exporter import build_export_rows, export_json, export_jsonl
 from .llm_client import LlmClientError
 from .model_evaluator import evaluate_single_question
@@ -27,6 +28,8 @@ from .project_store import (
     list_eval_datasets_for_bank,
     list_imported_files,
     list_questions,
+    list_model_eval_results,
+    merge_task_result,
     replace_answer_for_question,
     replace_chunks,
     replace_eval_datasets_for_chunk,
@@ -72,6 +75,8 @@ def _run_task(project: ProjectInfo, task_id: int) -> None:
             result = _run_generate_eval_datasets(project, task_id, payload)
         elif task.task_type == "model-evaluation":
             result = _run_model_evaluation(project, task_id, payload)
+        elif task.task_type == "model-evaluation-summary":
+            result = _run_model_evaluation_summary(project, task_id, payload)
         elif task.task_type == "export":
             result = _run_export(project, task_id, payload)
         else:
@@ -343,6 +348,65 @@ def _run_model_evaluation(project: ProjectInfo, task_id: int, payload: dict[str,
         "correct_questions": correct_questions,
         "by_type": by_type,
     }
+
+
+def _run_model_evaluation_summary(project: ProjectInfo, task_id: int, payload: dict[str, object]) -> dict[str, object]:
+    model_config = _require_complete_model_config(project)
+    target_task_id = int(payload.get("target_task_id", 0))
+    target_task = get_task(project, target_task_id)
+    if target_task is None or target_task.task_type != "model-evaluation":
+        raise ValueError("模型评测任务不存在。")
+    if target_task.status != "completed":
+        raise ValueError("只能为已完成的模型评测任务生成总结。")
+
+    target_payload = json.loads(target_task.payload) if target_task.payload else {}
+    model = get_eval_model(project, int(target_payload.get("model_id", 0))) if target_payload.get("model_id") else None
+    bank_id = int(target_payload.get("bank_id", 0))
+    bank = get_eval_question_bank(project, bank_id) if bank_id else None
+    if model is None or bank is None:
+        raise ValueError("评测任务关联的模型或题库不存在。")
+
+    eval_datasets = list_eval_datasets_for_bank(project, bank_id)
+    eval_results = list_model_eval_results(project, target_task_id)
+    if not eval_datasets or not eval_results:
+        raise ValueError("评测任务没有可总结的答题结果。")
+
+    update_task_status(
+        project,
+        task_id,
+        status="running",
+        progress_current=0,
+        progress_total=1,
+        progress_message="Generating evaluation summary",
+    )
+    _check_cancelled(project, task_id)
+    summary = build_eval_summary(
+        target_task,
+        model_name=model.name,
+        bank_name=bank.name,
+        eval_datasets=eval_datasets,
+        eval_results=eval_results,
+        model_config=model_config,
+    )
+    generated_at = _timestamp()
+    merge_task_result(
+        project,
+        target_task_id,
+        {
+            "summary": summary,
+            "summary_generated_at": generated_at,
+            "summary_task_id": task_id,
+        },
+    )
+    update_task_status(
+        project,
+        task_id,
+        status="running",
+        progress_current=1,
+        progress_total=1,
+        progress_message="Summary generated",
+    )
+    return {"target_task_id": target_task_id, "summary": summary, "generated_at": generated_at}
 
 
 def _run_generate_eval_datasets(project: ProjectInfo, task_id: int, payload: dict[str, object]) -> dict[str, object]:

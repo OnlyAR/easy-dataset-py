@@ -7,59 +7,31 @@ from pathlib import Path
 
 import click
 
-try:
-    from .answer_generator import generate_answer_for_question
-    from .config import get_config
-    from .eval_generator import generate_eval_questions_for_chunk
-    from .exporter import build_export_rows, export_json, export_jsonl
-    from .llm_client import LlmClientError
-    from .project_store import (
-        append_eval_datasets_for_chunk,
-        append_questions_for_chunk,
-        find_project_root,
-        get_model_config,
-        import_file_into_project,
-        init_project as create_project,
-        list_chunks,
-        list_datasets,
-        list_eval_datasets,
-        list_imported_files,
-        list_questions,
-        load_project,
-        replace_answer_for_question,
-        replace_chunks,
-        set_model_config,
-    )
-    from .question_generator import generate_questions_for_chunk
-    from .text_splitter import split_imported_file
-    from .web_password import clear_web_password, get_web_password_record, get_password_file, set_web_password
-except ImportError:
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from src.answer_generator import generate_answer_for_question
-    from src.config import get_config
-    from src.eval_generator import generate_eval_questions_for_chunk
-    from src.exporter import build_export_rows, export_json, export_jsonl
-    from src.llm_client import LlmClientError
-    from src.project_store import (
-        append_eval_datasets_for_chunk,
-        append_questions_for_chunk,
-        find_project_root,
-        get_model_config,
-        import_file_into_project,
-        init_project as create_project,
-        list_chunks,
-        list_datasets,
-        list_eval_datasets,
-        list_imported_files,
-        list_questions,
-        load_project,
-        replace_answer_for_question,
-        replace_chunks,
-        set_model_config,
-    )
-    from src.question_generator import generate_questions_for_chunk
-    from src.text_splitter import split_imported_file
-    from src.web_password import clear_web_password, get_web_password_record, get_password_file, set_web_password
+from .answer_generator import generate_answer_for_question
+from .config import get_config
+from .eval_generator import generate_eval_questions_for_chunk
+from .exporter import build_export_rows, export_json, export_jsonl
+from .llm_client import LlmClientError
+from .project_store import (
+    append_eval_datasets_for_chunk,
+    append_questions_for_chunk,
+    find_project_root,
+    get_model_config,
+    import_file_into_project,
+    init_project as create_project,
+    list_chunks,
+    list_datasets,
+    list_eval_datasets,
+    list_imported_files,
+    list_questions,
+    load_project,
+    replace_answer_for_question,
+    replace_chunks,
+    set_model_config,
+)
+from .question_generator import generate_questions_for_chunk
+from .text_splitter import split_imported_file
+from .web_password import clear_web_password, get_web_password_record, get_password_file, set_web_password
 
 PROJECTS_DIR_NAME = "projects"
 
