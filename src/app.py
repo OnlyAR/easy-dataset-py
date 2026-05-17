@@ -8,7 +8,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from flask import Flask, jsonify, render_template, request, send_file
+from flask import Flask, jsonify, redirect, render_template, request, send_file, url_for
 
 from .answer_generator import generate_answer_for_question
 from .config import get_config
@@ -292,13 +292,7 @@ def create_app() -> Flask:
 
     @app.get("/")
     def index():
-        return jsonify(
-            {
-                "app": app.config["app_name"],
-                "env": app.config["env"],
-                "status": "ok",
-            }
-        )
+        return redirect(url_for("console"))
 
     @app.get("/console")
     def console():
