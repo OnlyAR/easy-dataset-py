@@ -12,17 +12,22 @@ We built EasyDataset-py for one specific reason: to support desktop browsers sta
 
 ## Implemented Features
 
-- Project management: create projects, scan project lists, and view project status.
+- Project management: create projects, scan project lists, and view project status. Project names are limited to 10 characters and may contain only letters, digits, and underscores.
 - File import: import `.txt` and `.md` files; the Web UI supports multi-file upload.
 - Text splitting: supports `recursive` and `text` strategies with configurable chunk size and overlap.
 - LLM configuration: supports one default OpenAI-compatible provider with endpoint, API key, and model ID.
 - Question generation: generates training questions from text chunks with Chinese and English prompts.
 - Answer generation: generates answers from questions and source chunks to form training dataset records.
 - Evaluation dataset generation: supports true/false, single-choice, multiple-choice, short-answer, and open-ended questions.
+- Evaluation dataset import: imports JSON test questions from the Web UI. Imported questions ignore `chunk_id` and `question_index`; the database assigns question indexes automatically.
+- Import help document: the evaluation dataset import dialog includes Markdown help with field descriptions and JSON examples for each question type.
+- Model evaluation: configure evaluation models, create objective question banks, run model evaluation tasks, view per-question results, and generate/download Markdown evaluation summaries.
+- Question bank detail view: inspect each question bank by question type with pagination.
 - Data export: training datasets can be exported as JSON or JSONL; evaluation datasets can be exported as JSON or JSONL and filtered by question type.
-- Web console: provides basic project home, project console, files, tasks, chunks, training dataset, and evaluation dataset pages.
+- Web console: provides project home, project console, files, tasks, chunks, training dataset, evaluation dataset, and model evaluation pages. Visiting `/` redirects to `/console`.
 - Web access password: supports setting, clearing, and checking the Web console password through the CLI.
-- Background tasks: records status, progress, result, error, and cancellation markers for import, split, question generation, answer generation, evaluation generation, and export tasks.
+- Background tasks: records status, progress, result, error, and cancellation markers for import, split, question generation, answer generation, evaluation generation, model evaluation, evaluation summary, and export tasks.
+- Logging: writes rotating application logs under `log/`, including LLM request retry diagnostics.
 - CLI: provides commands for project initialization, import, split, question generation, answer generation, evaluation dataset generation, export, status, configuration, and password management.
 
 ## Not Yet Implemented
@@ -32,7 +37,7 @@ The upstream [ConardLi/easy-dataset](https://github.com/ConardLi/easy-dataset) p
 - Intelligent parsing and import for PDF, DOCX, EPUB, images, ZIP archives, and more file formats.
 - More complete splitting strategies, including Markdown-aware splitting, code-aware splitting, token splitting, custom separators, and visual split tuning.
 - Advanced dataset generation features such as domain tag trees, automatic tagging, GA Pair, multi-turn conversation datasets, and data distillation.
-- Full evaluation workflows such as AI data quality assessment, Judge Model evaluation, and model Arena blind testing.
+- Full evaluation workflows such as AI data quality assessment and model Arena blind testing.
 - Multi-provider management, vision model support, model testing playground, resource monitoring, and token/API usage statistics.
 - Richer export formats such as Alpaca, ShareGPT, and Multilingual-Thinking, plus balanced export, LLaMA Factory config generation, and Hugging Face upload.
 - Product-level experiences such as multilingual UI, desktop clients, and Dataset Square.
@@ -97,8 +102,24 @@ uv run flask --app src.app run --host 127.0.0.1 --port 5000
 Then visit:
 
 ```text
-http://127.0.0.1:5000/console
+http://127.0.0.1:5000/
 ```
+
+The root path redirects to `/console`.
+
+## Evaluation Datasets and Model Evaluation
+
+Evaluation datasets can be generated from chunks or imported from JSON in the Web console. The import format supports the following `question_type` values:
+
+- `true_false`
+- `single_choice`
+- `multiple_choice`
+- `short_answer`
+- `open_ended`
+
+For imported questions, `tags` is optional, `chunk_id` is ignored, and `question_index` is assigned by SQLite after insertion. The import dialog includes a help button with Markdown examples for all supported question types.
+
+The model evaluation page currently supports objective question banks made from single-choice, multiple-choice, and true/false questions. After configuring an OpenAI-compatible evaluation model, you can create a question bank, run an evaluation task, inspect per-question answers, and generate a Markdown summary.
 
 ## Docker Deployment
 
@@ -115,11 +136,20 @@ chmod +x ./docker-deploy.sh
 ./docker-deploy.sh
 ```
 
-The deployment script starts a container named `easydataset`, mounts local `src/` and `projects/` into the container, and exposes the Web console at:
+The deployment script starts a container named `easydataset`, mounts local `src/`, `projects/`, and `log/` into the container, and exposes the Web console at:
 
 ```text
-http://127.0.0.1:5000/console
+http://127.0.0.1:5000/
 ```
+
+If you are upgrading an existing container created before the `log/` mount was added, remove and recreate the container instead of only restarting it:
+
+```bash
+docker rm -f easydataset
+./docker-deploy.sh
+```
+
+Existing project databases are migrated lazily when a project is opened. Back up the `projects/` directory before upgrading production deployments.
 
 ## Acknowledgements
 
